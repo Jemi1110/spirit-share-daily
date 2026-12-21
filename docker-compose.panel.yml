@@ -22,6 +22,8 @@ services:
       - BIBLE_API_KEY=${BIBLE_API_KEY:-}
     volumes:
       - strahan-data:/data
+    networks:
+      - default
 
   web:
     build:
@@ -38,6 +40,16 @@ services:
       - strahan-data:/app-data:ro
     depends_on:
       - backend
+    # Both networks: Dokploy's, so Traefik reaches it, and this project's, so it finds "backend".
+    # With only Dokploy's, Caddy answers /api with 502 "lookup backend ... server misbehaving"
+    networks:
+      - default
+      - dokploy-network
+
+networks:
+  # Made by Dokploy. On Coolify, use "coolify" here and above
+  dokploy-network:
+    external: true
 
 volumes:
   # Accounts, uploads and voice notes: back it up (DEPLOY.md)

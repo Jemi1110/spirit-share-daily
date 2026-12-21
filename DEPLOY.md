@@ -106,6 +106,8 @@ El panel ya ocupa los puertos 80 y 443 con su propio proxy y saca él mismo el c
 
 Aquí Caddy solo sirve HTTP dentro de la red de Docker. El HTTPS lo pone el panel.
 
+El servicio `web` está en dos redes: la de Dokploy (`dokploy-network`), para que Traefik le llegue, y la del proyecto, para encontrar a `backend`. Si la página carga pero `/api` da **502** con *«lookup backend … server misbehaving»* en el log de `web`, falta una de las dos. En Coolify cambia `dokploy-network` por `coolify`.
+
 ## Si algo falla
 
 ```bash
