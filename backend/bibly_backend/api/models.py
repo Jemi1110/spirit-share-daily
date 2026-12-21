@@ -1,3 +1,6 @@
+import secrets
+from datetime import timedelta
+
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 import uuid
@@ -6,6 +9,7 @@ class User(AbstractUser):
     """Extended User model"""
     bio = models.TextField(max_length=500, blank=True)
     avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
+    daily_goal_minutes = models.PositiveSmallIntegerField(default=10)
     followers = models.ManyToManyField('self', symmetrical=False, related_name='following', blank=True)
     
     USERNAME_FIELD = 'email'  # Use email for authentication
@@ -96,6 +100,16 @@ class StudyMaterial(models.Model):
     def __str__(self):
         return self.title
 
+class DocumentQuerySet(models.QuerySet):
+    def accessible_to(self, user):
+        """Public documents, plus the ones the user owns, collaborates on or reads in a group"""
+        if not user.is_authenticated:
+            return self.filter(is_public=True)
+        return self.filter(
+            models.Q(owner=user) | models.Q(collaborators=user) | models.Q(is_public=True)
+            | models.Q(reading_groups__members=user)
+        ).distinct()
+
 class Document(models.Model):
     """User uploaded documents (PDFs, EPUBs, XMLs, etc.)"""
     DOCUMENT_TYPES = [
@@ -127,6 +141,8 @@ class Document(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
+    objects = DocumentQuerySet.as_manager()
+    
     class Meta:
         ordering = ['-created_at']
     
@@ -136,6 +152,40 @@ class Document(models.Model):
     @property
     def file_size_mb(self):
         return round(self.file_size / (1024 * 1024), 2)
+
+def new_invite_code():
+    return secrets.token_urlsafe(16)
+
+class ReadingGroup(models.Model):
+    """People who read books together. The owner is always one of the members."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=100)
+    description = models.TextField(max_length=500, blank=True)
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='owned_reading_groups')
+    members = models.ManyToManyField(User, related_name='reading_groups')
+    books = models.ManyToManyField(Document, related_name='reading_groups', blank=True)
+    invite_code = models.CharField(max_length=32, unique=True, default=new_invite_code, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return self.name
+    
+    def remove_member(self, user):
+        """Their books go with them: nobody else could stop sharing them"""
+        self.members.remove(user)
+        self.remove_books(*self.books.filter(owner=user))
+    
+    def remove_books(self, *books):
+        self.plans.filter(document__in=books).delete()
+        self.books.remove(*books)
+    
+    def reset_invite_code(self):
+        """Makes the previous invitation link stop working"""
+        self.invite_code = new_invite_code()
+        self.save(update_fields=['invite_code'])
 
 class PrayerRequest(models.Model):
     """Prayer requests"""
@@ -202,6 +252,31 @@ class Blog(models.Model):
     def __str__(self):
         return self.title
 
+class BookHighlightQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        """
+        The user's own highlights, plus those on documents they can open that
+        were shared with everyone or with one of their groups
+        """
+        # document_id is free text, so the UUIDs are compared as strings
+        document_ids = [
+            str(pk) for pk in Document.objects.accessible_to(user).values_list('pk', flat=True)
+        ]
+        shared = models.Q(visibility=BookHighlight.EVERYONE)
+        if not user.is_authenticated:
+            return self.filter(shared, document_id__in=document_ids)
+        shared |= models.Q(visibility=BookHighlight.GROUP, group__in=user.reading_groups.all())
+        return self.filter(models.Q(user=user) | (models.Q(document_id__in=document_ids) & shared))
+    
+    def shared_in(self, group):
+        """What the members have shared, with the group or with everyone, about the group's books"""
+        document_ids = [str(pk) for pk in group.books.values_list('pk', flat=True)]
+        return self.filter(
+            models.Q(visibility=BookHighlight.EVERYONE) | models.Q(visibility=BookHighlight.GROUP, group=group),
+            document_id__in=document_ids,
+            user__in=group.members.all(),
+        )
+
 class BookHighlight(models.Model):
     """Highlights for books/documents (separate from Bible highlights)"""
     COLOR_CHOICES = [
@@ -211,6 +286,15 @@ class BookHighlight(models.Model):
         ('pink', 'Pink'),
         ('orange', 'Orange'),
         ('purple', 'Purple'),
+    ]
+    
+    EVERYONE = 'everyone'
+    GROUP = 'group'
+    PRIVATE = 'private'
+    VISIBILITY_CHOICES = [
+        (EVERYONE, 'Everyone who can open the book'),
+        (GROUP, 'Members of a reading group'),
+        (PRIVATE, 'Only the author'),
     ]
     
     id = models.CharField(max_length=255, primary_key=True)  # To match frontend IDs
@@ -229,6 +313,12 @@ class BookHighlight(models.Model):
     highlighted_text = models.TextField()
     color = models.CharField(max_length=20, choices=COLOR_CHOICES, default='yellow')
     
+    # Who can see it, along with its comments. Without its group, only the author can
+    visibility = models.CharField(max_length=10, choices=VISIBILITY_CHOICES, default=EVERYONE)
+    group = models.ForeignKey(
+        ReadingGroup, on_delete=models.SET_NULL, related_name='highlights', null=True, blank=True
+    )
+    
     # Position info (for precise location)
     start_offset = models.IntegerField(default=0)
     end_offset = models.IntegerField(default=0)
@@ -236,6 +326,8 @@ class BookHighlight(models.Model):
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    
+    objects = BookHighlightQuerySet.as_manager()
     
     class Meta:
         indexes = [
@@ -248,13 +340,127 @@ class BookHighlight(models.Model):
     def __str__(self):
         return f"{self.user_name} - {self.document_title} Ch.{self.chapter_number}: {self.highlighted_text[:50]}..."
 
+class BibleHighlightQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        """The user's own highlights, those shared with everyone and those shared with their groups"""
+        return self.filter(
+            models.Q(user=user)
+            | models.Q(visibility=BookHighlight.EVERYONE)
+            | models.Q(visibility=BookHighlight.GROUP, group__in=user.reading_groups.all())
+        )
+
+class BibleHighlight(models.Model):
+    """
+    A passage highlighted in the Bible. Private unless its author shares it with a group or everyone.
+
+    The text comes from an outside API or from a file, not from Verse, so it's saved along with its place.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bible_highlights')
+    bible_id = models.CharField(max_length=100)
+    chapter_id = models.CharField(max_length=100)
+    reference = models.CharField(max_length=200)
+    text = models.TextField()
+    color = models.CharField(max_length=20, choices=BookHighlight.COLOR_CHOICES, default='yellow')
+    category = models.CharField(max_length=30, blank=True)
+    # Characters from the start of the chapter
+    start_offset = models.PositiveIntegerField()
+    end_offset = models.PositiveIntegerField()
+    visibility = models.CharField(max_length=10, choices=BookHighlight.VISIBILITY_CHOICES, default=BookHighlight.PRIVATE)
+    group = models.ForeignKey(
+        'ReadingGroup', on_delete=models.SET_NULL, related_name='bible_highlights', null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = BibleHighlightQuerySet.as_manager()
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.user} - {self.reference}: {self.text[:50]}"
+
+class BibleHighlightComment(models.Model):
+    """A note on a Bible highlight: text, an emoji or a voice note"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    highlight = models.ForeignKey(BibleHighlight, on_delete=models.CASCADE, related_name='comments')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bible_highlight_comments')
+    text = models.TextField(blank=True)
+    audio = models.FileField(upload_to='notes/%Y/%m/', blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+
+class BibleChapterRead(models.Model):
+    """A chapter of the Bible someone has read, in any version"""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bible_chapters_read')
+    chapter_id = models.CharField(max_length=100)  # Like "GEN.1", the same in every version
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'chapter_id'], name='read_chapter_once')]
+        ordering = ['-read_at']
+
+    def __str__(self):
+        return f"{self.user} - {self.chapter_id}"
+
+class Friendship(models.Model):
+    """A friend request. Once accepted, both are friends."""
+    from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='friend_requests_sent')
+    to_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='friend_requests_received')
+    accepted = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['from_user', 'to_user'], name='one_friend_request')]
+
+    def __str__(self):
+        return f"{self.from_user} -> {self.to_user}{'' if self.accepted else ' (pending)'}"
+
+    @staticmethod
+    def friends_of(user):
+        return User.objects.filter(
+            models.Q(friend_requests_sent__to_user=user, friend_requests_sent__accepted=True)
+            | models.Q(friend_requests_received__from_user=user, friend_requests_received__accepted=True)
+        ).distinct()
+
+    @staticmethod
+    def companions_of(user):
+        """Friends and people in the same reading groups: those who see what the user does"""
+        return User.objects.filter(
+            models.Q(pk__in=Friendship.friends_of(user)) | models.Q(reading_groups__in=user.reading_groups.all())
+        ).exclude(pk=user.pk).distinct()
+
+class DevotionalDay(models.Model):
+    """Someone said they did their devotional that day. The date is theirs, not the server's."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='devotional_days')
+    date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'date'], name='one_devotional_per_day')]
+        ordering = ['-date']
+
+class Nudge(models.Model):
+    """A reminder to do the devotional, from a friend or someone of the group"""
+    from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='nudges_sent')
+    to_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='nudges_received')
+    date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['from_user', 'to_user', 'date'], name='one_nudge_per_day')]
+
 class BookHighlightComment(models.Model):
     """Comments on book highlights"""
     id = models.CharField(max_length=255, primary_key=True)
     highlight = models.ForeignKey(BookHighlight, on_delete=models.CASCADE, related_name='comments')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='book_highlight_comments')
     user_name = models.CharField(max_length=255)
-    text = models.TextField()
+    text = models.TextField(blank=True)
+    # A voice note, instead of or along with the text
+    audio = models.FileField(upload_to='notes/%Y/%m/', blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     
     class Meta:
@@ -274,6 +480,8 @@ class ReadingProgress(models.Model):
     current_chapter = models.IntegerField(default=1)
     scroll_position = models.IntegerField(default=0)
     total_chapters = models.IntegerField(default=1)
+    # Measured in words by the reader. Empty for progress saved before it existed
+    read_percentage = models.PositiveSmallIntegerField(null=True, blank=True)
     reading_time_minutes = models.IntegerField(default=0)
     
     # Timestamps
@@ -305,6 +513,97 @@ class ReadingProgress(models.Model):
 
     @property
     def progress_percentage(self):
+        if self.read_percentage is not None:
+            return self.read_percentage
         if self.total_chapters == 0:
             return 0
         return round((self.current_chapter / self.total_chapters) * 100, 1)
+
+class ReadingDay(models.Model):
+    """How long someone read on a day. The date is the reader's, not the server's."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reading_days')
+    date = models.DateField()
+    seconds = models.PositiveIntegerField(default=0)
+    # The goal they had that day, so changing it later doesn't rewrite the streak
+    goal_minutes = models.PositiveSmallIntegerField()
+    
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'date'], name='one_reading_day_per_date')]
+        ordering = ['-date']
+    
+    def __str__(self):
+        return f"{self.user} - {self.date}: {self.seconds // 60} min"
+    
+    @property
+    def is_goal_met(self):
+        return self.seconds >= self.goal_minutes * 60
+    
+    @classmethod
+    def streak(cls, user, today):
+        """Days in a row reaching the goal. Today only counts once it's reached, but doesn't break it."""
+        met = {day.date for day in cls.objects.filter(user=user, date__lte=today) if day.is_goal_met}
+        day = today if today in met else today - timedelta(days=1)
+        count = 0
+        while day in met:
+            count += 1
+            day -= timedelta(days=1)
+        return count
+
+    @classmethod
+    def best_streak(cls, user):
+        best = count = 0
+        previous = None
+        for day in cls.objects.filter(user=user).order_by('date'):
+            if not day.is_goal_met:
+                continue
+            count = count + 1 if previous == day.date - timedelta(days=1) else 1
+            previous = day.date
+            best = max(best, count)
+        return best
+
+class ReadingPlanQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        """The user's personal plans, and the plans of their groups"""
+        return self.filter(
+            models.Q(group=None, user=user, document__in=Document.objects.accessible_to(user))
+            | models.Q(group__in=user.reading_groups.all())
+        )
+
+class ReadingPlan(models.Model):
+    """Finish a book by a date, reading the same amount every day"""
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='plans')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reading_plans')
+    group = models.ForeignKey(
+        ReadingGroup, on_delete=models.CASCADE, related_name='plans', null=True, blank=True
+    )  # Empty for personal plans
+    start_date = models.DateField()
+    end_date = models.DateField()
+    # How much of the book was already read when the plan began
+    start_percentage = models.PositiveSmallIntegerField(default=0)
+    
+    objects = ReadingPlanQuerySet.as_manager()
+    
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['group', 'document'], condition=models.Q(group__isnull=False), name='one_plan_per_group_book'
+            ),
+            models.UniqueConstraint(
+                fields=['user', 'document'], condition=models.Q(group__isnull=True), name='one_personal_plan_per_book'
+            ),
+        ]
+        ordering = ['end_date']
+    
+    def __str__(self):
+        return f"{self.document} - {self.end_date}"
+
+
+class Translation(models.Model):
+    """A text translated automatically, kept so each one is asked for only once"""
+    source_hash = models.CharField(max_length=64, primary_key=True)  # sha256 of language pair and text
+    source = models.TextField()
+    translated = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.source[:60]

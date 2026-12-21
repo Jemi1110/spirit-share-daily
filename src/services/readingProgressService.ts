@@ -1,4 +1,5 @@
 // Reading Progress Service - Save and restore reading position
+import { getToken } from './api';
 
 export interface ReadingProgress {
   id?: number;
@@ -20,6 +21,12 @@ class ReadingProgressService {
     this.baseUrl = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
   }
 
+  // Ties the progress to the account. Without it, Django uses the browser session
+  private getAuthHeader(): Record<string, string> {
+    const token = getToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
   // Save reading progress to Django backend
   async saveProgress(progress: any): Promise<void> {
     try {
@@ -30,6 +37,7 @@ class ReadingProgressService {
         headers: {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
+          ...this.getAuthHeader(),
         },
         credentials: 'include', // Important for session cookies and CSRF
         body: JSON.stringify(progress),
@@ -65,6 +73,7 @@ class ReadingProgressService {
       const response = await fetch(`${this.baseUrl}/reading-progress/?document_id=${documentId}`, {
         headers: {
           'X-CSRFToken': csrfToken,
+          ...this.getAuthHeader(),
         },
         credentials: 'include', // Important for session cookies
       });
@@ -81,32 +90,6 @@ class ReadingProgressService {
 
     // Fallback to localStorage
     return this.loadFromLocalStorage(documentId, userId);
-  }
-
-  // Auto-save progress every few seconds
-  startAutoSave(
-    documentId: string, 
-    userId: string, 
-    getCurrentChapter: () => number,
-    getScrollPosition: () => number,
-    getTotalChapters: () => number
-  ): () => void {
-    const interval = setInterval(() => {
-      const progress = {
-        document_id: documentId,
-        current_chapter: getCurrentChapter(),
-        scroll_position: getScrollPosition(),
-        total_chapters: getTotalChapters(),
-        reading_time_minutes: this.getReadingTime(documentId)
-      };
-
-      this.saveProgress(progress);
-    }, 10000); // Save every 10 seconds
-
-    // Return cleanup function
-    return () => {
-      clearInterval(interval);
-    };
   }
 
   // Fallback methods for offline support
@@ -133,7 +116,7 @@ class ReadingProgressService {
     return null;
   }
 
-  private getReadingTime(documentId: string): number {
+  getReadingTime(documentId: string): number {
     const startTimeKey = `reading_start_${documentId}`;
     const startTime = localStorage.getItem(startTimeKey);
     

@@ -1,37 +1,32 @@
-import { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
 
 type Theme = 'dark' | 'light';
 
-export const useTheme = () => {
-  const [theme, setTheme] = useState<Theme>('dark'); // Default to dark
+const STORAGE_KEY = 'bibly-theme';
+const listeners = new Set<() => void>();
 
-  useEffect(() => {
-    // Load theme from localStorage on mount
-    const savedTheme = localStorage.getItem('bible-app-theme') as Theme;
-    if (savedTheme) {
-      setTheme(savedTheme);
-    }
-  }, []);
+let theme: Theme = localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
 
-  useEffect(() => {
-    // Apply theme to document
-    const root = document.documentElement;
-    
-    if (theme === 'dark') {
-      root.classList.remove('light');
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-      root.classList.add('light');
-    }
-
-    // Save to localStorage
-    localStorage.setItem('bible-app-theme', theme);
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-  };
-
-  return { theme, toggleTheme };
+const applyTheme = () => {
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+  document.documentElement.classList.toggle('light', theme === 'light');
 };
+
+// On load, so pages without a theme button follow it too
+applyTheme();
+
+const toggleTheme = () => {
+  theme = theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem(STORAGE_KEY, theme);
+  applyTheme();
+  listeners.forEach(listener => listener());
+};
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+export const useTheme = () => ({ theme: useSyncExternalStore(subscribe, () => theme), toggleTheme });

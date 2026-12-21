@@ -1,202 +1,101 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { Logo } from "@/components/Logo";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { BookOpen, Loader2 } from "lucide-react";
-import { authAPI } from "@/services/api";
-import { toast } from "sonner";
+import { ApiError, authAPI } from "@/services/api";
+
+// Only pages of this app: the address could come from someone else's link
+const getNextPage = (next: string | null) => (next && /^\/(?![/\\])/.test(next) ? next : "/feed");
 
 const Auth = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const [isSignup, setIsSignup] = useState(searchParams.get("modo") === "registro");
   const [isLoading, setIsLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<"login" | "signup">("login");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
 
-  const [loginData, setLoginData] = useState({ email: "", password: "" });
-  const [signupData, setSignupData] = useState({ username: "", email: "", password: "" });
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
     setIsLoading(true);
     try {
-      await authAPI.login(loginData.email, loginData.password);
-      toast.success("Welcome back!");
-      navigate("/feed");
+      if (isSignup) {
+        await authAPI.register({ username, email, password });
+      }
+      await authAPI.login(email, password);
+      queryClient.clear(); // What the previous account had loaded
+      navigate(getNextPage(searchParams.get("next")));
     } catch (error) {
-      toast.error("Invalid credentials. Please try again.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
-    try {
-      await authAPI.register(signupData);
-      toast.success("Account created! Please log in.");
-      setActiveTab("login");
-    } catch (error) {
-      toast.error("Failed to create account. Please try again.");
+      const isRejected = error instanceof ApiError && error.status < 500;
+      if (!isRejected) toast.error("No hay conexión con Strahan. Inténtalo otra vez en un momento.");
+      else if (isSignup) toast.error("No se pudo crear la cuenta. Puede que ese usuario o correo ya exista.");
+      else toast.error("El correo o la contraseña no coinciden.");
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4 relative overflow-hidden">
-      {/* Background glow decorations */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[300px] bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-0 right-0 w-[400px] h-[400px] bg-purple-900/20 rounded-full blur-3xl pointer-events-none" />
-
-      <div className="w-full max-w-md relative z-10">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-orange-500/20 border border-orange-400/20 mb-4">
-            <BookOpen className="w-8 h-8 text-orange-400" />
-          </div>
-          <h1 className="text-3xl font-bold text-foreground">Bibly</h1>
-          <p className="text-muted-foreground text-sm mt-1">Conecta con Dios y la comunidad</p>
-        </div>
-
-        {/* Glass card */}
-        <div className="bible-glass-card">
-          {/* Tab switcher */}
-          <div className="flex rounded-xl bg-white/5 p-1 mb-6">
-            <button
-              onClick={() => setActiveTab("login")}
-              className={`flex-1 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
-                activeTab === "login"
-                  ? "bg-orange-500/20 text-orange-400 border border-orange-400/20"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Iniciar sesión
-            </button>
-            <button
-              onClick={() => setActiveTab("signup")}
-              className={`flex-1 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
-                activeTab === "signup"
-                  ? "bg-orange-500/20 text-orange-400 border border-orange-400/20"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Registrarse
-            </button>
-          </div>
-
-          {/* Login form */}
-          {activeTab === "login" && (
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="login-email" className="text-muted-foreground text-sm">
-                  Email
-                </Label>
-                <Input
-                  id="login-email"
-                  type="email"
-                  placeholder="tu@email.com"
-                  value={loginData.email}
-                  onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
-                  className="bg-white/5 border-white/10 focus:border-orange-400/50 focus:ring-orange-400/20 placeholder:text-muted-foreground/50"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="login-password" className="text-muted-foreground text-sm">
-                  Contraseña
-                </Label>
-                <Input
-                  id="login-password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={loginData.password}
-                  onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
-                  className="bg-white/5 border-white/10 focus:border-orange-400/50 focus:ring-orange-400/20 placeholder:text-muted-foreground/50"
-                  required
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full bible-card-sunset flex items-center justify-center gap-2 py-3 px-6 font-semibold rounded-xl transition-all duration-200 hover:opacity-90 disabled:opacity-50 mt-2"
-                style={{ borderRadius: "0.75rem", padding: "0.75rem 1.5rem" }}
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Entrando...
-                  </>
-                ) : (
-                  "Entrar"
-                )}
-              </button>
-            </form>
-          )}
-
-          {/* Signup form */}
-          {activeTab === "signup" && (
-            <form onSubmit={handleSignup} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="signup-username" className="text-muted-foreground text-sm">
-                  Usuario
-                </Label>
-                <Input
-                  id="signup-username"
-                  type="text"
-                  placeholder="johndoe"
-                  value={signupData.username}
-                  onChange={(e) => setSignupData({ ...signupData, username: e.target.value })}
-                  className="bg-white/5 border-white/10 focus:border-orange-400/50 focus:ring-orange-400/20 placeholder:text-muted-foreground/50"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="signup-email" className="text-muted-foreground text-sm">
-                  Email
-                </Label>
-                <Input
-                  id="signup-email"
-                  type="email"
-                  placeholder="tu@email.com"
-                  value={signupData.email}
-                  onChange={(e) => setSignupData({ ...signupData, email: e.target.value })}
-                  className="bg-white/5 border-white/10 focus:border-orange-400/50 focus:ring-orange-400/20 placeholder:text-muted-foreground/50"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="signup-password" className="text-muted-foreground text-sm">
-                  Contraseña
-                </Label>
-                <Input
-                  id="signup-password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={signupData.password}
-                  onChange={(e) => setSignupData({ ...signupData, password: e.target.value })}
-                  className="bg-white/5 border-white/10 focus:border-orange-400/50 focus:ring-orange-400/20 placeholder:text-muted-foreground/50"
-                  required
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full bible-card-sunset flex items-center justify-center gap-2 py-3 px-6 font-semibold rounded-xl transition-all duration-200 hover:opacity-90 disabled:opacity-50 mt-2"
-                style={{ borderRadius: "0.75rem", padding: "0.75rem 1.5rem" }}
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Creando cuenta...
-                  </>
-                ) : (
-                  "Crear cuenta"
-                )}
-              </button>
-            </form>
-          )}
-        </div>
+    <div className="grid min-h-screen bg-background p-4 text-foreground lg:grid-cols-2">
+      <div className="surface-ink hidden flex-col justify-between p-12 lg:flex">
+        <Link to="/" aria-label="Strahan" className="self-start"><Logo onInk /></Link>
+        <blockquote className="max-w-lg font-serif text-5xl leading-tight">
+          Lámpara es a mis pies tu palabra, y <span className="marker">lumbrera a mi camino.</span>
+          <cite className="mt-6 block font-sans text-base not-italic text-paper/75">Salmo 119:105</cite>
+        </blockquote>
       </div>
+
+      <main className="flex items-center justify-center px-2 py-10">
+        <div className="w-full max-w-sm">
+          <Link to="/" aria-label="Strahan" className="mb-10 inline-block lg:hidden"><Logo /></Link>
+          <h1 className="text-4xl font-medium tracking-tight">{isSignup ? "Crea tu cuenta" : "Hola de nuevo"}</h1>
+
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+            {isSignup && (
+              <div className="space-y-2">
+                <Label htmlFor="username">Nombre de usuario</Label>
+                <Input id="username" value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" className="h-12 bg-card" required />
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="email">Correo</Label>
+              <Input id="email" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" className="h-12 bg-card" required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Contraseña</Label>
+              <Input
+                id="password"
+                type="password"
+                value={password}
+                onChange={event => setPassword(event.target.value)}
+                autoComplete={isSignup ? "new-password" : "current-password"}
+                className="h-12 bg-card"
+                required
+              />
+            </div>
+            <Button type="submit" size="lg" className="w-full" disabled={isLoading}>
+              {isLoading ? "Un momento…" : isSignup ? "Crear cuenta" : "Entrar"}
+            </Button>
+          </form>
+
+          <p className="mt-6 text-center text-sm text-muted-foreground">
+            {isSignup ? "¿Ya tienes cuenta?" : "¿Es tu primera vez?"}{" "}
+            <button
+              type="button"
+              onClick={() => setIsSignup(current => !current)}
+              className="rounded font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {isSignup ? "Inicia sesión" : "Crea una cuenta"}
+            </button>
+          </p>
+        </div>
+      </main>
     </div>
   );
 };

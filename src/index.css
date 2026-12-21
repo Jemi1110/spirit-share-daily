@@ -2,285 +2,117 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
-
+/*
+ * Strahan's look: paper, ink and a single loud colour, the highlighter (--brand).
+ * Like on a book, it marks what matters: the main action, what's done, the key words.
+ * Text on it is always ink, and it's never used for text on a light background.
+ */
 @layer base {
+  /* Autofill keeps the look of the fields instead of the browser's yellow */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-text-fill-color: hsl(var(--foreground));
+    -webkit-box-shadow: 0 0 0 1000px hsl(var(--muted)) inset;
+    caret-color: hsl(var(--foreground));
+  }
+
   :root {
-    /* Bible App Dark Theme as DEFAULT - Ultra Dark like Daily Shepherd */
-    --background: 0 0% 4%;     /* Almost black background */
-    --foreground: 0 0% 98%;    /* Pure white text */
+    --background: 60 10% 94%;
+    --foreground: 60 6% 8%;
 
-    --card: 0 0% 6%;           /* Very dark cards */
-    --card-foreground: 0 0% 98%;
-
-    --popover: 0 0% 6%;
-    --popover-foreground: 0 0% 98%;
-
-    --primary: 170 100% 41%;   /* Bible app green accent #00D4AA */
-    --primary-foreground: 0 0% 100%;
-
-    --secondary: 0 0% 8%;      /* Ultra dark secondary */
-    --secondary-foreground: 0 0% 90%;
-
-    --muted: 0 0% 7%;          /* Ultra dark muted */
-    --muted-foreground: 0 0% 65%;
-
-    --accent: 170 100% 41%;    /* Green accent */
-    --accent-foreground: 0 0% 100%;
-
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
-
-    --border: 0 0% 12%;        /* Very subtle borders */
-    --input: 0 0% 8%;
-    --ring: 170 100% 41%;      /* Green focus ring */
-
-    --radius: 0.75rem;
-
-    /* Bible App Gradients */
-    --gradient-orange: linear-gradient(135deg, #FF8A65 0%, #FF7043 50%, #FF5722 100%);
-    --gradient-purple: linear-gradient(135deg, #BA68C8 0%, #9C27B0 50%, #7B1FA2 100%);
-    --gradient-blue: linear-gradient(135deg, #64B5F6 0%, #2196F3 50%, #1976D2 100%);
-    --gradient-green: linear-gradient(135deg, #81C784 0%, #4CAF50 50%, #388E3C 100%);
-    --gradient-sunset: linear-gradient(135deg, #FFB74D 0%, #FF9800 50%, #F57C00 100%);
-    
-    /* Spiritual colors updated */
-    --spiritual: 170 100% 41%;     /* Green */
-    --spiritual-light: 170 50% 15%;
-    --prayer: 260 60% 60%;         /* Purple */
-    --prayer-light: 260 40% 15%;
-    --devotional: 25 100% 60%;     /* Orange */
-    --devotional-light: 25 60% 15%;
-
-    --sidebar-background: 0 0% 6%;
-    --sidebar-foreground: 0 0% 95%;
-    --sidebar-primary: 170 100% 41%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 0 0% 8%;
-    --sidebar-accent-foreground: 0 0% 98%;
-    --sidebar-border: 0 0% 12%;
-    --sidebar-ring: 170 100% 41%;
-  }
-
-  /* Light theme - Clean and readable */
-  .light {
-    --background: 0 0% 100%;      /* Pure white background */
-    --foreground: 0 0% 5%;        /* Almost black text */
-
-    --card: 0 0% 98%;             /* Very light gray cards */
-    --card-foreground: 0 0% 5%;
-
+    --card: 0 0% 100%;
+    --card-foreground: var(--foreground);
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 5%;
+    --popover-foreground: var(--foreground);
 
-    --primary: 170 100% 35%;      /* Darker green for light theme */
-    --primary-foreground: 0 0% 100%;
+    --brand: 66 92% 56%;
+    --ink: 60 6% 8%;
+    --paper: 60 10% 96%;
 
-    --secondary: 0 0% 96%;        /* Light gray secondary */
-    --secondary-foreground: 0 0% 15%;
+    --primary: var(--ink);
+    --primary-foreground: var(--paper);
+    --secondary: 60 8% 90%;
+    --secondary-foreground: var(--foreground);
+    --muted: 60 8% 90%;
+    --muted-foreground: 60 4% 36%;
+    --accent: 60 8% 90%;
+    --accent-foreground: var(--foreground);
 
-    --muted: 0 0% 94%;            /* Light muted */
-    --muted-foreground: 0 0% 40%;
-
-    --accent: 170 100% 35%;       /* Green accent */
-    --accent-foreground: 0 0% 100%;
-
-    --destructive: 0 72% 51%;
+    --destructive: 4 72% 44%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 0 0% 88%;           /* Light borders */
-    --input: 0 0% 96%;
-    --ring: 170 100% 35%;
-
-    /* Light theme gradients - more subtle */
-    --gradient-orange: linear-gradient(135deg, #FF8A65 0%, #FF7043 50%, #FF5722 100%);
-    --gradient-purple: linear-gradient(135deg, #BA68C8 0%, #9C27B0 50%, #7B1FA2 100%);
-    --gradient-blue: linear-gradient(135deg, #64B5F6 0%, #2196F3 50%, #1976D2 100%);
-    --gradient-green: linear-gradient(135deg, #81C784 0%, #4CAF50 50%, #388E3C 100%);
-    --gradient-sunset: linear-gradient(135deg, #FFB74D 0%, #FF9800 50%, #F57C00 100%);
-
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 0 0% 10%;
-    --sidebar-primary: 170 100% 35%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 0 0% 94%;
-    --sidebar-accent-foreground: 0 0% 5%;
-    --sidebar-border: 0 0% 88%;
-    --sidebar-ring: 170 100% 35%;
+    --border: 60 7% 85%;
+    --input: 60 6% 78%;
+    --ring: var(--ink);
+    --radius: 0.875rem;
   }
 
-  /* Dark theme class override */
   .dark {
-    /* Bible App Dark Theme - Ultra Dark like Daily Shepherd */
-    --background: 0 0% 4%;     /* Almost black background */
-    --foreground: 0 0% 98%;    /* Pure white text */
+    --background: 60 6% 6%;
+    --foreground: 60 10% 95%;
 
-    --card: 0 0% 6%;           /* Very dark cards */
-    --card-foreground: 0 0% 98%;
+    --card: 60 5% 10%;
+    --popover: 60 5% 12%;
 
-    --popover: 0 0% 6%;
-    --popover-foreground: 0 0% 98%;
+    --primary: var(--brand);
+    --primary-foreground: var(--ink);
+    --secondary: 60 4% 16%;
+    --muted: 60 4% 16%;
+    --muted-foreground: 60 4% 66%;
+    --accent: 60 4% 18%;
 
-    --primary: 170 100% 41%;   /* Bible app green accent #00D4AA */
-    --primary-foreground: 0 0% 100%;
+    --destructive: 4 85% 68%;
+    --destructive-foreground: var(--ink);
 
-    --secondary: 0 0% 8%;      /* Ultra dark secondary */
-    --secondary-foreground: 0 0% 90%;
-
-    --muted: 0 0% 7%;          /* Ultra dark muted */
-    --muted-foreground: 0 0% 65%;
-
-    --accent: 170 100% 41%;    /* Green accent */
-    --accent-foreground: 0 0% 100%;
-
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
-
-    --border: 0 0% 12%;        /* Very subtle borders */
-    --input: 0 0% 8%;
-    --ring: 170 100% 41%;      /* Green focus ring */
-
-    --sidebar-background: 0 0% 6%;
-    --sidebar-foreground: 0 0% 95%;
-    --sidebar-primary: 170 100% 41%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 0 0% 8%;
-    --sidebar-accent-foreground: 0 0% 98%;
-    --sidebar-border: 0 0% 12%;
-    --sidebar-ring: 170 100% 41%;
+    --border: 60 4% 18%;
+    --input: 60 4% 28%;
+    --ring: var(--brand);
+    color-scheme: dark;
   }
-}
 
-@layer base {
   * {
     @apply border-border;
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  ::selection {
+    background: hsl(var(--brand));
+    color: hsl(var(--ink));
   }
 }
 
-/* Bible App Inspired Styles */
 @layer components {
-  /* Gradient Cards */
-  .bible-card-orange {
-    background: linear-gradient(135deg, #FF8A65 0%, #FF7043 50%, #FF5722 100%);
-    color: white;
-    border-radius: 1rem;
-    padding: 1.5rem;
-    box-shadow: 0 8px 32px rgba(255, 87, 34, 0.3);
-  }
-  
-  .bible-card-purple {
-    background: linear-gradient(135deg, #BA68C8 0%, #9C27B0 50%, #7B1FA2 100%);
-    color: white;
-    border-radius: 1rem;
-    padding: 1.5rem;
-    box-shadow: 0 8px 32px rgba(156, 39, 176, 0.3);
-  }
-  
-  .bible-card-blue {
-    background: linear-gradient(135deg, #64B5F6 0%, #2196F3 50%, #1976D2 100%);
-    color: white;
-    border-radius: 1rem;
-    padding: 1.5rem;
-    box-shadow: 0 8px 32px rgba(33, 150, 243, 0.3);
-  }
-  
-  .bible-card-green {
-    background: linear-gradient(135deg, #81C784 0%, #4CAF50 50%, #388E3C 100%);
-    color: white;
-    border-radius: 1rem;
-    padding: 1.5rem;
-    box-shadow: 0 8px 32px rgba(76, 175, 80, 0.3);
-  }
-  
-  .bible-card-sunset {
-    background: linear-gradient(135deg, #FFB74D 0%, #FF9800 50%, #F57C00 100%);
-    color: white;
-    border-radius: 1rem;
-    padding: 1.5rem;
-    box-shadow: 0 8px 32px rgba(255, 152, 0, 0.3);
+  .surface {
+    @apply rounded-3xl bg-card p-6 text-card-foreground;
   }
 
-  /* Adaptive Glass Cards */
-  .bible-glass-card {
-    background: rgba(255, 255, 255, 0.02);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 1rem;
-    padding: 1.5rem;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+  /* The dark card, for the one thing that matters most on a page */
+  .surface-ink {
+    @apply rounded-3xl bg-ink p-6 text-paper dark:bg-card;
   }
 
-  /* Light theme glass cards */
-  .light .bible-glass-card {
-    background: rgba(255, 255, 255, 0.7);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+  .surface-brand {
+    @apply rounded-3xl bg-brand p-6 text-ink;
   }
 
-  /* Green Accent Button */
-  .bible-accent-btn {
-    background: hsl(var(--primary));
-    color: white;
-    border-radius: 0.75rem;
-    padding: 0.75rem 1.5rem;
-    font-weight: 600;
-    transition: all 0.2s ease;
-    border: none;
-    cursor: pointer;
-  }
-  
-  .bible-accent-btn:hover {
-    background: hsl(var(--primary) / 0.9);
-    transform: translateY(-1px);
-    box-shadow: 0 4px 16px rgba(0, 212, 170, 0.3);
+  /* A stroke of highlighter behind the words */
+  .marker {
+    color: hsl(var(--ink));
+    background: hsl(var(--brand));
+    border-radius: 0.12em;
+    padding: 0 0.14em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
 
-  /* Mobile-first responsive text */
-  .bible-heading {
-    font-size: 1.5rem;
-    font-weight: 700;
+  /* What people read or underline, apart from the words of the app */
+  .quote {
+    @apply font-serif italic;
+    font-size: 1.3em;
     line-height: 1.3;
-    color: hsl(var(--foreground));
-  }
-  
-  @media (min-width: 768px) {
-    .bible-heading {
-      font-size: 2rem;
-    }
-  }
-  
-  .bible-subheading {
-    font-size: 1.125rem;
-    font-weight: 600;
-    color: hsl(var(--muted-foreground));
-  }
-  
-  @media (min-width: 768px) {
-    .bible-subheading {
-      font-size: 1.25rem;
-    }
-  }
-
-  /* Reading content with better mobile spacing */
-  .bible-reading-content {
-    font-size: 1rem;
-    line-height: 1.7;
-    color: hsl(var(--foreground));
-    padding: 1rem;
-  }
-  
-  @media (min-width: 768px) {
-    .bible-reading-content {
-      font-size: 1.125rem;
-      line-height: 1.8;
-      padding: 2rem;
-    }
   }
 }

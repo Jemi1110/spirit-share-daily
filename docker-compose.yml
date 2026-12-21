@@ -11,7 +11,8 @@ services:
       - DJANGO_SECRET_KEY=change-me-in-production
       - DJANGO_DEBUG=true
       - DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,0.0.0.0
-      - DJANGO_CORS_ALLOW_ALL=true
+      # Your api.bible key, from the .env file next to this one. See .env.example
+      - BIBLE_API_KEY=${BIBLE_API_KEY:-}
 
   frontend:
     build:
@@ -30,5 +31,7 @@ services:
     environment:
       - VITE_API_URL=http://localhost:8000/api
       - VITE_WS_URL=ws://localhost:8000
+      # Windows doesn't tell the container when a file changes: it has to look
+      - CHOKIDAR_USEPOLLING=true
     depends_on:
       - backend

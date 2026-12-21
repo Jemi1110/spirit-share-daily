@@ -1,84 +1,70 @@
-import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Check } from "lucide-react";
+import { Link, Navigate } from "react-router-dom";
+import { Logo } from "@/components/Logo";
+import { MarginNotesDemo } from "@/components/MarginNotesDemo";
 import { Button } from "@/components/ui/button";
-import { BookOpen, Heart, PenTool, Users } from "lucide-react";
+import { getToken } from "@/services/api";
 
 const Index = () => {
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    // Check if user is logged in, otherwise redirect to auth
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      navigate("/feed");
-    }
-  }, [navigate]);
+  if (getToken()) return <Navigate to="/feed" replace />;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-spiritual-light via-background to-prayer-light">
-      <div className="container mx-auto px-4 py-16">
-        <div className="text-center mb-12">
-          <div className="flex justify-center mb-6">
-            <BookOpen className="h-20 w-20 text-spiritual" />
-          </div>
-          <h1 className="text-6xl font-bold text-spiritual mb-4">Bibly</h1>
-          <p className="text-2xl text-muted-foreground mb-8">
-            Connect with God and Community Through Scripture
-          </p>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Button
-              size="lg"
-              className="bg-spiritual hover:bg-spiritual/90 text-lg px-8 py-6"
-              onClick={() => navigate("/auth")}
-            >
-              Get Started
-            </Button>
-            <Button
-              size="lg"
-              variant="outline"
-              className="text-lg px-8 py-6 border-primary text-primary hover:bg-primary hover:text-white flex items-center gap-2"
-              onClick={() => navigate("/preview")}
-            >
-              <PenTool className="w-5 h-5" />
-              New Design Preview
-            </Button>
-          </div>
-        </div>
+    <div className="min-h-screen bg-background text-foreground">
+      <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-5 sm:px-8">
+        <Logo />
+        <Button variant="ghost" asChild><Link to="/auth">Iniciar sesión</Link></Button>
+      </header>
 
-        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-6xl mx-auto mt-16">
-          <div className="bg-card p-6 rounded-lg border border-border text-center">
-            <BookOpen className="h-12 w-12 text-spiritual mx-auto mb-4" />
-            <h3 className="text-lg font-semibold mb-2">Bible Reading</h3>
-            <p className="text-muted-foreground text-sm">
-              Read, highlight, and share verses with personalized notes
+      <main className="mx-auto max-w-6xl space-y-20 px-4 pb-24 pt-10 sm:px-8 sm:pt-16 lg:space-y-28">
+        <section>
+          <div className="mx-auto max-w-3xl text-center">
+            <h1 className="text-balance text-5xl font-medium leading-[1.05] tracking-tighter sm:text-7xl">
+              El mismo libro.<br />
+              <span className="marker font-serif font-normal italic tracking-tight">Las notas de todos.</span>
+            </h1>
+            <p className="mx-auto mt-7 max-w-lg text-pretty text-lg text-muted-foreground">
+              Sube un libro, invita a tu grupo y subrayen juntos, cada quien a su ritmo.
             </p>
+            <Button size="lg" className="mt-8" asChild><Link to="/auth?modo=registro">Crear mi cuenta</Link></Button>
           </div>
-          
-          <div className="bg-card p-6 rounded-lg border border-border text-center">
-            <PenTool className="h-12 w-12 text-devotional mx-auto mb-4" />
-            <h3 className="text-lg font-semibold mb-2">Devotionals</h3>
-            <p className="text-muted-foreground text-sm">
-              Create and share personal devotionals with the community
+          <div className="mx-auto mt-14 max-w-4xl"><MarginNotesDemo /></div>
+        </section>
+
+        <section className="grid gap-4 md:grid-cols-3">
+          <div className="surface-ink flex flex-col justify-between gap-16 p-8">
+            <p aria-hidden className="font-dots text-7xl leading-none text-brand">12</p>
+            <div>
+              <h2 className="text-xl font-medium">Lee un poco cada día</h2>
+              <p className="mt-2 text-paper/75">Elige una meta en minutos y mantén tu racha.</p>
+            </div>
+          </div>
+          <div className="surface flex flex-col justify-between gap-16 p-8">
+            <ul aria-hidden className="space-y-3 text-sm">
+              {["Marta", "Luis", "Sara"].map((name, index) => (
+                <li key={name} className="flex items-center gap-3">
+                  <span className="w-12">{name}</span>
+                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                    <span className="block h-full rounded-full bg-foreground" style={{ width: `${[72, 58, 34][index]}%` }} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div>
+              <h2 className="text-xl font-medium">Avancen en grupo</h2>
+              <p className="mt-2 text-muted-foreground">Comparte un enlace y vean por dónde va cada uno.</p>
+            </div>
+          </div>
+          <div className="surface-brand flex flex-col justify-between gap-16 p-8">
+            <p aria-hidden className="inline-flex items-center gap-2 self-start rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper">
+              <Check className="h-4 w-4 text-brand" />Vas al día
             </p>
+            <div>
+              <h2 className="text-xl font-medium">Termina el libro</h2>
+              <p className="mt-2">Elige una fecha y sabrás cuánto te toca leer hoy.</p>
+            </div>
           </div>
-          
-          <div className="bg-card p-6 rounded-lg border border-border text-center">
-            <Heart className="h-12 w-12 text-prayer mx-auto mb-4" />
-            <h3 className="text-lg font-semibold mb-2">Prayer Wall</h3>
-            <p className="text-muted-foreground text-sm">
-              Share requests and pray for others in community
-            </p>
-          </div>
-          
-          <div className="bg-card p-6 rounded-lg border border-border text-center">
-            <Users className="h-12 w-12 text-accent mx-auto mb-4" />
-            <h3 className="text-lg font-semibold mb-2">Community</h3>
-            <p className="text-muted-foreground text-sm">
-              Connect with believers and grow together in faith
-            </p>
-          </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   );
 };

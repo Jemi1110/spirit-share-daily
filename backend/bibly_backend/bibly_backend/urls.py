@@ -19,11 +19,18 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+from api.bible_proxy import bible_api
+from api.document_links import document_file, note_audio
+from api.translation import translate_texts
 from api.views import home, get_csrf_token  # Import the home view and csrf token
 
 urlpatterns = [
     path('', home, name='home'),  # Add this for the root path
     path('admin/', admin.site.urls),
+    path('api/document-files/<str:signature>/', document_file, name='document-file'),
+    path('api/note-audio/<str:signature>/', note_audio, name='note-audio'),
+    path('api/bible-api/<path:path>', bible_api, name='bible-api'),
+    path('api/translate/', translate_texts, name='translate'),
     path('api/', include('api.urls')),
     path('panel/api/', include('api.urls')),  # Panel API route (avoids admin middleware)
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
@@ -31,4 +38,6 @@ urlpatterns = [
 ]
 
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Only images and posts: the documents are private, see api/document_links.py
+    for folder in ('avatars', 'posts', 'blogs'):
+        urlpatterns += static(f'{settings.MEDIA_URL}{folder}/', document_root=settings.MEDIA_ROOT / folder)

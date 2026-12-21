@@ -1,0 +1,242 @@
+/* Book reader: themes, text and highlights */
+
+:root {
+  --highlight-yellow: 48 96% 53%;
+  --highlight-green: 142 60% 48%;
+  --highlight-blue: 205 90% 58%;
+  --highlight-pink: 338 85% 66%;
+  --highlight-purple: 262 75% 68%;
+  --highlight-orange: 24 95% 58%;
+}
+
+:root[data-reader-theme="light"] {
+  --background: 0 0% 100%;
+  --foreground: 220 15% 15%;
+  --muted: 220 14% 95%;
+  --muted-foreground: 220 8% 42%;
+  --border: 220 13% 89%;
+}
+
+:root[data-reader-theme="sepia"] {
+  --background: 40 45% 92%;
+  --foreground: 28 30% 18%;
+  --muted: 38 35% 85%;
+  --muted-foreground: 30 18% 35%;
+  --border: 37 28% 78%;
+}
+
+:root[data-reader-theme="gray"] {
+  --background: 220 6% 20%;
+  --foreground: 220 10% 88%;
+  --muted: 220 6% 27%;
+  --muted-foreground: 220 6% 70%;
+  --border: 220 5% 33%;
+}
+
+:root[data-reader-theme="black"] {
+  --background: 0 0% 4%;
+  --foreground: 0 0% 82%;
+  --muted: 0 0% 12%;
+  --muted-foreground: 0 0% 62%;
+  --border: 0 0% 18%;
+}
+
+:root[data-reader-theme] {
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --input: var(--border);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+}
+
+:root[data-reader-theme="light"],
+:root[data-reader-theme="sepia"] {
+  --primary: var(--ink);
+  --ring: var(--ink);
+  --primary-foreground: var(--paper);
+}
+
+:root[data-reader-theme="gray"],
+:root[data-reader-theme="black"] {
+  --primary: var(--brand);
+  --ring: var(--brand);
+  --primary-foreground: var(--ink);
+}
+
+.reader-text {
+  line-height: 1.75;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.reader-text p {
+  margin-bottom: 1em;
+}
+
+.reader-text :is(h1, h2, h3, h4) {
+  margin: 1.6em 0 0.6em;
+  font-size: 1.2em;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.reader-text :is(ul, ol) {
+  margin-bottom: 1em;
+  padding-left: 1.5em;
+  list-style: revert;
+}
+
+.reader-text blockquote {
+  margin: 1.2em 0;
+  padding-left: 1em;
+  border-left: 3px solid hsl(var(--border));
+}
+
+.reader-text img {
+  max-width: 100%;
+  height: auto;
+}
+
+.reader-text ::selection {
+  background: hsl(var(--primary) / 0.3);
+}
+
+.reader-highlight {
+  color: inherit;
+  background: hsl(var(--highlight-color) / 0.35);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.reader-highlight:hover,
+.reader-highlight[data-active] {
+  background: hsl(var(--highlight-color) / 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-highlight {
+    transition: none;
+  }
+}
+
+:root[data-reader-theme="gray"],
+:root[data-reader-theme="black"] {
+  color-scheme: dark;
+}
+
+/* A chapter of the Bible */
+
+.bible-text {
+  line-height: 1.85;
+  overflow-wrap: break-word;
+}
+
+.bible-text p {
+  margin-bottom: 1em;
+}
+
+.bible-text h2 {
+  margin: 2em 0 0.75em;
+  font-family: Geist, system-ui, sans-serif;
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+.bible-text h2:first-child {
+  margin-top: 0;
+}
+
+/* Poetry: one line under the other, each level a bit further in */
+.bible-text .bible-line {
+  margin-bottom: 0;
+  padding-left: 1.5em;
+  text-indent: -1em;
+}
+
+.bible-text .bible-line[data-level="2"] {
+  padding-left: 2.5em;
+}
+
+.bible-text .bible-line[data-level="3"] {
+  padding-left: 3.5em;
+}
+
+.bible-text .bible-line + p:not(.bible-line) {
+  margin-top: 1em;
+}
+
+.bible-text .bible-break {
+  height: 0.75em;
+  margin: 0;
+}
+
+.bible-text .bible-title {
+  font-style: italic;
+  color: hsl(var(--muted-foreground));
+}
+
+.bible-text .bible-verse {
+  margin-bottom: 0.4em;
+}
+
+.bible-small-caps {
+  font-variant: small-caps;
+}
+
+.bible-text [data-verse] {
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.verse-number {
+  position: relative;
+  top: -0.45em;
+  margin-right: 0.2em;
+  padding: 0 0.15em;
+  border-radius: 4px;
+  font-family: Geist, system-ui, sans-serif;
+  font-size: 0.6em;
+  font-weight: 600;
+  line-height: 1;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+}
+
+.verse-number::before {
+  content: attr(data-number);
+}
+
+.verse-number:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+/* Chosen by tapping it */
+.bible-text [data-verse][data-picked] {
+  text-decoration: underline dotted hsl(var(--foreground) / 0.6);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.3em;
+}
+
+.bible-text [data-verse][data-picked] .verse-number {
+  color: hsl(var(--ink));
+  background: hsl(var(--brand));
+}
+
+/* Opened from a link or a search */
+.bible-text [data-verse][data-linked] {
+  background: hsl(var(--brand) / 0.25);
+}
+
+.bible-text ::selection {
+  background: hsl(var(--primary) / 0.3);
+}

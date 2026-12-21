@@ -7,6 +7,8 @@ import sys
 def main():
     """Run administrative tasks."""
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bibly_backend.settings')
+    # Only for local development. Servers start from wsgi.py, and Docker sets its own value
+    os.environ.setdefault('DJANGO_DEBUG', 'true')
     try:
         from django.core.management import execute_from_command_line
     except ImportError as exc:

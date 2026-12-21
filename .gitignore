@@ -39,3 +39,6 @@ backend/bibly_backend/media/
 .env
 .env.local
 .env.production
+
+# Admin files gathered by collectstatic
+backend/bibly_backend/static/

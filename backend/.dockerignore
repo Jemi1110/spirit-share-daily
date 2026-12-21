@@ -1,0 +1,8 @@
+# Never part of the image: accounts and uploaded books
+*.sqlite3
+bibly_backend/media
+.env
+venv
+.venv
+__pycache__
+bibly_backend/static

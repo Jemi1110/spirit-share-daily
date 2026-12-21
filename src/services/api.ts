@@ -1,10 +1,16 @@
 // API service for Django backend integration
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+export const BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
 // Token management
 export const getToken = () => localStorage.getItem('access_token');
 export const setToken = (token: string) => localStorage.setItem('access_token', token);
 export const removeToken = () => localStorage.removeItem('access_token');
+
+export class ApiError extends Error {
+  constructor(public status: number, statusText: string) {
+    super(`API Error: ${statusText || status}`);
+  }
+}
 
 // Generic API call function
 async function apiCall<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -36,7 +42,7 @@ async function apiCall<T>(endpoint: string, options: RequestInit = {}): Promise<
     });
     
     if (!retryResponse.ok) {
-      throw new Error(`API Error: ${retryResponse.statusText}`);
+      throw new ApiError(retryResponse.status, retryResponse.statusText);
     }
     
     // Handle DELETE requests which typically return no content (204)
@@ -48,7 +54,7 @@ async function apiCall<T>(endpoint: string, options: RequestInit = {}): Promise<
   }
 
   if (!response.ok) {
-    throw new Error(`API Error: ${response.statusText}`);
+    throw new ApiError(response.status, response.statusText);
   }
 
   // Handle DELETE requests which typically return no content (204)
@@ -58,6 +64,26 @@ async function apiCall<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   return response.json();
 }
+
+/** Sends a form, for files. The browser sets its content type */
+async function sendForm<T>(endpoint: string, body: FormData): Promise<T> {
+  const token = getToken();
+  const response = await fetch(`${BASE_URL}${endpoint}`, {
+    method: 'POST',
+    headers: { ...(token && { Authorization: `Bearer ${token}` }) },
+    body,
+  });
+  if (!response.ok) throw new ApiError(response.status, response.statusText);
+  return response.json();
+}
+
+const AUDIO_EXTENSIONS: Record<string, string> = { 'audio/mp4': 'm4a', 'audio/ogg': 'ogg' };
+
+const toAudioForm = (audio: Blob) => {
+  const form = new FormData();
+  form.append('audio', audio, `nota.${AUDIO_EXTENSIONS[audio.type.split(';')[0]] || 'webm'}`);
+  return form;
+};
 
 // Auth endpoints
 export const authAPI = {
@@ -89,24 +115,124 @@ export const bibleAPI = {
   searchVerses: (query: string) => apiCall(`/verses/?search=${encodeURIComponent(query)}`, { method: 'GET' }),
 };
 
-// Highlights endpoints
-export const highlightAPI = {
-  getAll: () => apiCall('/highlights/', { method: 'GET' }),
-  create: (data: any) => apiCall('/highlights/', { method: 'POST', body: JSON.stringify(data) }),
-  update: (id: string, data: any) => apiCall(`/highlights/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
-  delete: (id: string) => apiCall(`/highlights/${id}/`, { method: 'DELETE' }),
+// Highlights in the Bible
+export const bibleHighlightAPI = {
+  getAll: () => apiCall('/bible-highlights/', { method: 'GET' }),
+  /** Those of a chapter the user can see: theirs and those shared with them */
+  getChapter: (bibleId: string, chapterId: string) =>
+    apiCall(`/bible-highlights/?bible_id=${encodeURIComponent(bibleId)}&chapter_id=${encodeURIComponent(chapterId)}`, { method: 'GET' }),
+  create: (data: unknown) => apiCall('/bible-highlights/', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: { color?: string; visibility?: string; group?: string | null }) =>
+    apiCall(`/bible-highlights/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) => apiCall(`/bible-highlights/${id}/`, { method: 'DELETE' }),
+  addComment: (id: string, text: string) =>
+    apiCall(`/bible-highlights/${id}/add_comment/`, { method: 'POST', body: JSON.stringify({ text }) }),
+  addVoiceNote: (id: string, audio: Blob) => sendForm(`/bible-highlights/${id}/add_comment/`, toAudioForm(audio)),
+  updateComment: (commentId: string, text: string) =>
+    apiCall(`/bible-highlight-comments/${commentId}/`, { method: 'PATCH', body: JSON.stringify({ text }) }),
+  deleteComment: (commentId: string) => apiCall(`/bible-highlight-comments/${commentId}/`, { method: 'DELETE' }),
 };
 
 // Book Highlight endpoints (for collaborative reader)
 export const bookHighlightAPI = {
   getAll: () => apiCall('/book-highlights/', { method: 'GET' }),
+  getByDocument: (documentId: string) =>
+    apiCall(`/book-highlights/?document_id=${encodeURIComponent(documentId)}`, { method: 'GET' }),
   getById: (id: string) => apiCall(`/book-highlights/${id}/`, { method: 'GET' }),
   create: (data: any) => apiCall('/book-highlights/', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: { color?: string; visibility?: string; group?: string | null }) =>
+    apiCall(`/book-highlights/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: string) => apiCall(`/book-highlights/${id}/`, { method: 'DELETE' }),
-  addComment: (highlightId: string, data: { text: string; user_name: string }) =>
+  addComment: (highlightId: string, data: { text: string }) =>
     apiCall(`/book-highlights/${highlightId}/add_comment/`, { method: 'POST', body: JSON.stringify(data) }),
+  addVoiceNote: (highlightId: string, audio: Blob) => sendForm(`/book-highlights/${highlightId}/add_comment/`, toAudioForm(audio)),
   getComments: (highlightId: string) =>
     apiCall(`/book-highlights/${highlightId}/comments/`, { method: 'GET' }),
+  updateComment: (commentId: string, data: { text: string }) =>
+    apiCall(`/book-highlight-comments/${commentId}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteComment: (commentId: string) =>
+    apiCall(`/book-highlight-comments/${commentId}/`, { method: 'DELETE' }),
+};
+
+// Reading groups endpoints
+export const groupAPI = {
+  getAll: () => apiCall('/groups/', { method: 'GET' }),
+  getById: (id: string) => apiCall(`/groups/${id}/`, { method: 'GET' }),
+  getActivity: (id: string) => apiCall(`/groups/${id}/activity/`, { method: 'GET' }),
+  create: (data: { name: string; description: string }) =>
+    apiCall('/groups/', { method: 'POST', body: JSON.stringify(data) }),
+  delete: (id: string) => apiCall(`/groups/${id}/`, { method: 'DELETE' }),
+  getInvitation: (code: string) => apiCall(`/groups/invite/${encodeURIComponent(code)}/`, { method: 'GET' }),
+  join: (code: string) => apiCall(`/groups/invite/${encodeURIComponent(code)}/`, { method: 'POST' }),
+  resetInvite: (id: string) => apiCall(`/groups/${id}/reset_invite/`, { method: 'POST' }),
+  leave: (id: string) => apiCall(`/groups/${id}/leave/`, { method: 'POST' }),
+  removeMember: (id: string, user: number) =>
+    apiCall(`/groups/${id}/remove_member/`, { method: 'POST', body: JSON.stringify({ user }) }),
+  addBook: (id: string, document: string) =>
+    apiCall(`/groups/${id}/add_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
+  removeBook: (id: string, document: string) =>
+    apiCall(`/groups/${id}/remove_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
+};
+
+// Reading plans endpoints
+export const planAPI = {
+  getAll: () => apiCall('/plans/', { method: 'GET' }),
+  create: (data: {
+    document: string; group: string | null; start_date: string; end_date: string; start_percentage: number;
+  }) => apiCall('/plans/', { method: 'POST', body: JSON.stringify(data) }),
+  delete: (id: number) => apiCall(`/plans/${id}/`, { method: 'DELETE' }),
+};
+
+// The chapters of the Bible the user has read
+export const bibleChapterAPI = {
+  getAll: () => apiCall('/bible-chapters/', { method: 'GET' }),
+  markRead: (chapterId: string) => apiCall(`/bible-chapters/${chapterId}/`, { method: 'PUT' }),
+  unmarkRead: (chapterId: string) => apiCall(`/bible-chapters/${chapterId}/`, { method: 'DELETE' }),
+};
+
+// Daily goal endpoints. `today` is the reader's date, which may not be the server's
+export const readingTimeAPI = {
+  getSummary: (today: string) => apiCall(`/reading-time/?today=${today}`, { method: 'GET' }),
+  getStats: (today: string) => apiCall(`/reading-time/stats/?today=${today}`, { method: 'GET' }),
+  // keepalive: it has to arrive even if the page is being closed
+  log: (today: string, seconds: number) =>
+    apiCall('/reading-time/', { method: 'POST', body: JSON.stringify({ today, seconds }), keepalive: true }),
+  setGoal: (today: string, minutes: number) =>
+    apiCall('/reading-time/goal/', { method: 'POST', body: JSON.stringify({ today, minutes }) }),
+};
+
+// Friends: a request, accepted by the other person
+export const friendAPI = {
+  getAll: () => apiCall('/friends/', { method: 'GET' }),
+  search: (query: string) => apiCall(`/accounts/?search=${encodeURIComponent(query)}`, { method: 'GET' }),
+  add: (username: string) => apiCall('/friends/', { method: 'POST', body: JSON.stringify({ username }) }),
+  accept: (id: number) => apiCall(`/friends/${id}/accept/`, { method: 'POST' }),
+  remove: (id: number) => apiCall(`/friends/${id}/`, { method: 'DELETE' }),
+};
+
+// "I did my devotional today", and reminders between friends
+export const devotionalDayAPI = {
+  get: (today: string) => apiCall(`/devotional-day/?today=${today}`, { method: 'GET' }),
+  set: (today: string, done: boolean) =>
+    apiCall('/devotional-day/', { method: 'POST', body: JSON.stringify({ today, done }) }),
+  nudge: (today: string, user: number) =>
+    apiCall('/devotional-day/nudge/', { method: 'POST', body: JSON.stringify({ today, user }) }),
+};
+
+// What others did for the user: friend requests, reminders, notes on their highlights
+// Automatic translation, English into Spanish, kept by the server
+export const translateAPI = {
+  translate: (texts: string[]) =>
+    apiCall('/translate/', { method: 'POST', body: JSON.stringify({ texts }) }) as Promise<{ translations: string[] }>,
+};
+
+export const notificationAPI = {
+  getAll: () => apiCall('/notifications/', { method: 'GET' }),
+};
+
+// What friends and groups did lately
+export const activityAPI = {
+  getAll: () => apiCall('/activity/', { method: 'GET' }),
 };
 
 // Devotionals endpoints

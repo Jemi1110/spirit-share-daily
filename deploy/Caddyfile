@@ -1,0 +1,40 @@
+# Strahan on one address: the page, its API and the admin.
+# Caddy gets and renews the HTTPS certificate for {$DOMAIN} by itself.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Django: the API, the admin and its files
+	@backend path /api/* /admin /admin/* /panel/*
+	handle @backend {
+		reverse_proxy backend:8000
+	}
+	handle /static/* {
+		root * /app-data
+		file_server
+	}
+	# Only public pictures. Books and voice notes go through the API's signed links
+	handle_path /media/* {
+		@public path /avatars/* /posts/* /blogs/*
+		handle @public {
+			root * /app-data/media
+			file_server
+		}
+		respond 404
+	}
+
+	# The app: any other path is one of its pages
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

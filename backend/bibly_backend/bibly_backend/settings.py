@@ -13,6 +13,14 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
+def env_flag(name):
+    return os.environ.get(name, 'false').lower() == 'true'
+
+def env_list(name):
+    return [value.strip() for value in os.environ.get(name, '').split(',') if value.strip()]
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -20,13 +28,39 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-dev-only-change-in-production')
+# Off unless someone asks for it. manage.py turns it on for local development.
+DEBUG = env_flag('DJANGO_DEBUG')
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() == 'true'
+# Whoever knows this key can sign in as anyone, and the ones below are in the public repository
+PUBLIC_SECRET_KEYS = ['django-insecure-dev-only-change-in-production', 'change-me-in-production']
 
-ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0').split(',')
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or PUBLIC_SECRET_KEYS[0]
+if not DEBUG and (
+    SECRET_KEY in PUBLIC_SECRET_KEYS or SECRET_KEY.startswith('django-insecure') or len(SECRET_KEY) < 50
+):
+    raise ImproperlyConfigured(
+        'Set DJANGO_SECRET_KEY to a random value of at least 50 characters, '
+        'or DJANGO_DEBUG=true if this is your own computer.'
+    )
+
+ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS')
+if DEBUG and not ALLOWED_HOSTS:
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0']
+
+if not DEBUG:
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 3600  # Raise it once HTTPS is known to work
+    # Only with a proxy that always sets this header. Otherwise visitors could fake it.
+    if env_flag('DJANGO_BEHIND_PROXY'):
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# The admin's forms, on the public address: "https://strahan.example"
+CSRF_TRUSTED_ORIGINS = env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
+
+# Accounts and uploads live here. In production, a Docker volume that outlives the container
+DATA_DIR = Path(os.environ.get('DJANGO_DATA_DIR') or BASE_DIR)
 
 
 # Application definition
@@ -61,15 +95,11 @@ MIDDLEWARE = [
 ]
 
 # CORS Configuration
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",  # Vite default port
-    "http://localhost:3000",
-    "http://localhost:8080",  # Added for your frontend
-    "http://localhost:8081",  # Your current frontend port
-]
-
-# For development, allow all origins. Set DJANGO_CORS_ALLOW_ALL=false in production.
-CORS_ALLOW_ALL_ORIGINS = os.environ.get('DJANGO_CORS_ALLOW_ALL', 'True').lower() == 'true'
+# The addresses of the web app, for example https://example.com
+CORS_ALLOWED_ORIGINS = env_list('DJANGO_CORS_ORIGINS')
+if DEBUG:
+    # Any port of this computer
+    CORS_ALLOWED_ORIGIN_REGEXES = [r'^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$']
 CORS_ALLOW_CREDENTIALS = True
 
 ROOT_URLCONF = 'bibly_backend.urls'
@@ -98,7 +128,13 @@ WSGI_APPLICATION = 'bibly_backend.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': DATA_DIR / 'db.sqlite3',
+        'OPTIONS': {
+            # Readers don't wait for writers, and a write waits its turn instead of failing
+            'init_command': 'PRAGMA journal_mode=WAL;',
+            'transaction_mode': 'IMMEDIATE',
+            'timeout': 20,
+        },
     }
 }
 
@@ -137,11 +173,13 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+# collectstatic copies the admin's files here, for the web server
+STATIC_ROOT = DATA_DIR / 'static'
 
 # Media files configuration
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = DATA_DIR / 'media'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -149,6 +187,9 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # REST Framework Configuration
+# Key of api.bible, used by api/bible_proxy.py. Get your own at https://scripture.api.bible
+BIBLE_API_KEY = os.environ.get('BIBLE_API_KEY', '')
+
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',

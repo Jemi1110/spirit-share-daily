@@ -71,3 +71,20 @@ Yes, you can!
 To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
 
 Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+
+## Publishing the backend
+
+Debug mode is off unless `DJANGO_DEBUG=true`. `manage.py` and `docker-compose.yml` turn it on, so use them only
+for development. In production, start the app from `bibly_backend/wsgi.py` with a WSGI server and set:
+
+| Variable | Value |
+|---|---|
+| `DJANGO_SECRET_KEY` | Random, at least 50 characters. The app doesn't start without it |
+| `DJANGO_ALLOWED_HOSTS` | Domains of the backend, separated by commas |
+| `DJANGO_CORS_ORIGINS` | Addresses of the web app, such as `https://example.com`, separated by commas |
+| `DJANGO_BEHIND_PROXY` | `true` if a proxy handles HTTPS and always sets `X-Forwarded-Proto` |
+
+Set `DJANGO_DEBUG=false` when running `manage.py` commands there.
+
+The web server can serve `media/avatars`, `media/posts` and `media/blogs`, but **never `media/documents`**:
+uploaded books are only delivered through temporary links.

@@ -1,0 +1,47 @@
+# Strahan in production, on a server with a domain. See DEPLOY.md
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Its values come from the .env file next to this one.
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: >
+      sh -c "python manage.py migrate --noinput
+      && python manage.py collectstatic --noinput
+      && gunicorn bibly_backend.wsgi --bind 0.0.0.0:8000 --workers 3 --timeout 60 --access-logfile -"
+    environment:
+      - DJANGO_DEBUG=false
+      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      - DJANGO_ALLOWED_HOSTS=${DOMAIN:?Set DOMAIN in .env}
+      - DJANGO_CSRF_TRUSTED_ORIGINS=https://${DOMAIN}
+      - DJANGO_BEHIND_PROXY=true
+      - DJANGO_DATA_DIR=/data
+      - BIBLE_API_KEY=${BIBLE_API_KEY:-}
+    volumes:
+      - strahan-data:/data
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - strahan-data:/app-data:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+
+volumes:
+  # Accounts, uploads and voice notes: back it up (DEPLOY.md)
+  strahan-data:
+  caddy-data:
+  caddy-config:

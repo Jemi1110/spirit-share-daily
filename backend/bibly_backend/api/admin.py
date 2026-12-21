@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from .models import (
     User, BibleVersion, Verse, Highlight, Devotional, 
     StudyMaterial, Document, PrayerRequest, Post, Comment, Blog,
-    BookHighlight, BookHighlightComment, ReadingProgress
+    BookHighlight, BookHighlightComment, ReadingGroup, ReadingProgress
 )
 
 # Custom User Admin
@@ -252,7 +252,14 @@ class ReadingProgressAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('user')
 
+# Reading Group Admin
+@admin.register(ReadingGroup)
+class ReadingGroupAdmin(admin.ModelAdmin):
+    list_display = ('name', 'owner', 'created_at')
+    search_fields = ('name', 'owner__username')
+    raw_id_fields = ('owner', 'members', 'books')
+
 # Customize Admin Site
-admin.site.site_header = "📚 Bibly Administration"
-admin.site.site_title = "Bibly Admin"
-admin.site.index_title = "Welcome to Bibly Administration"
+admin.site.site_header = "Strahan: administración"
+admin.site.site_title = "Strahan"
+admin.site.index_title = "Administración de Strahan"
