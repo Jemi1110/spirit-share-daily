@@ -9,5 +9,6 @@ ENV VITE_API_URL=/api
 RUN npx vite build
 
 FROM caddy:2-alpine
-COPY deploy/Caddyfile /etc/caddy/Caddyfile
+# Caddyfile on its own server, Caddyfile.panel behind Dokploy or Coolify; both import routes.caddy
+COPY deploy/Caddyfile deploy/Caddyfile.panel deploy/routes.caddy /etc/caddy/
 COPY --from=build /app/dist /srv

@@ -95,6 +95,17 @@ Para hacerlo cada noche, agrégalo con `crontab -e`. Y de vez en cuando baja una
 
 > El nombre del volumen lleva delante el de la carpeta (`strahan_`). Si clonaste en otra carpeta, revísalo con `docker volume ls`.
 
+## Con un panel (Dokploy, Coolify…)
+
+El panel ya ocupa los puertos 80 y 443 con su propio proxy y saca él mismo el certificado HTTPS. Por eso, si usas `docker-compose.prod.yml`, falla con *«Bind for 0.0.0.0:80 failed: port is already allocated»*. Usa `docker-compose.panel.yml`, que no pide puertos al servidor:
+
+1. Crea la app como **Docker Compose** desde el repositorio y pon como archivo `docker-compose.panel.yml`.
+2. En sus variables de entorno pon `BIBLE_API_KEY`, `DOMAIN` y `DJANGO_SECRET_KEY` (igual que en el paso 3).
+3. En **Domains**, agrega tu dominio para el servicio `web`, puerto `80`, con HTTPS activado.
+4. Despliega.
+
+Aquí Caddy solo sirve HTTP dentro de la red de Docker. El HTTPS lo pone el panel.
+
 ## Si algo falla
 
 ```bash

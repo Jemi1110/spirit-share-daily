@@ -1,0 +1,14 @@
+# Strahan behind a panel such as Dokploy or Coolify (docker-compose.panel.yml).
+# The panel's proxy holds ports 80 and 443 and the HTTPS certificate,
+# so Caddy only answers plain HTTP inside the Docker network.
+{
+	auto_https off
+	servers {
+		# Keep the panel's X-Forwarded-Proto: https, so Django knows the page is secure
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	import /etc/caddy/routes.caddy
+}

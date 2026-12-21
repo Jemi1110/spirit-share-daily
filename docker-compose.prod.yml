@@ -1,4 +1,5 @@
 # Strahan in production, on a server with a domain. See DEPLOY.md
+# Behind Dokploy or Coolify use docker-compose.panel.yml: the panel already holds ports 80 and 443
 #   docker compose -f docker-compose.prod.yml up -d --build
 # Its values come from the .env file next to this one.
 services:

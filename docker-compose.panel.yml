@@ -1,0 +1,44 @@
+# Strahan behind a panel such as Dokploy or Coolify. See DEPLOY.md
+# The panel's proxy holds ports 80 and 443 and gets the HTTPS certificate.
+# In the panel, give your domain to the service "web", port 80.
+# Its values come from the .env file next to this one.
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: >
+      sh -c "python manage.py migrate --noinput
+      && python manage.py collectstatic --noinput
+      && gunicorn bibly_backend.wsgi --bind 0.0.0.0:8000 --workers 3 --timeout 60 --access-logfile -"
+    environment:
+      - DJANGO_DEBUG=false
+      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      - DJANGO_ALLOWED_HOSTS=${DOMAIN:?Set DOMAIN in .env}
+      - DJANGO_CSRF_TRUSTED_ORIGINS=https://${DOMAIN}
+      - DJANGO_BEHIND_PROXY=true
+      - DJANGO_DATA_DIR=/data
+      - BIBLE_API_KEY=${BIBLE_API_KEY:-}
+    volumes:
+      - strahan-data:/data
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    # No ports on the server: the panel's proxy sends your domain to port 80 of this service
+    expose:
+      - "80"
+    command: caddy run --config /etc/caddy/Caddyfile.panel --adapter caddyfile
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - strahan-data:/app-data:ro
+    depends_on:
+      - backend
+
+volumes:
+  # Accounts, uploads and voice notes: back it up (DEPLOY.md)
+  strahan-data:
