@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from .models import (
     User, BibleVersion, Verse, Highlight, Devotional, 
     StudyMaterial, Document, PrayerRequest, Post, Comment, Blog,
-    BookHighlight, BookHighlightComment, ReadingGroup, ReadingProgress
+    BookHighlight, BookHighlightComment, Partner, ReadingGroup, ReadingProgress, Series, SeriesDay
 )
 
 # Custom User Admin
@@ -54,7 +54,7 @@ class HighlightAdmin(admin.ModelAdmin):
 # Devotional Admin
 @admin.register(Devotional)
 class DevotionalAdmin(admin.ModelAdmin):
-    list_display = ('title', 'user', 'created_at', 'updated_at')
+    list_display = ('title', 'user', 'partner', 'created_at', 'updated_at')
     list_filter = ('created_at', 'updated_at')
     search_fields = ('title', 'content', 'user__username')
     ordering = ('-created_at',)
@@ -137,7 +137,7 @@ class CommentAdmin(admin.ModelAdmin):
 # Blog Admin
 @admin.register(Blog)
 class BlogAdmin(admin.ModelAdmin):
-    list_display = ('title', 'user', 'created_at', 'updated_at')
+    list_display = ('title', 'user', 'partner', 'created_at', 'updated_at')
     list_filter = ('created_at', 'updated_at')
     search_fields = ('title', 'content', 'user__username')
     ordering = ('-created_at',)
@@ -258,6 +258,25 @@ class ReadingGroupAdmin(admin.ModelAdmin):
     list_display = ('name', 'owner', 'created_at')
     search_fields = ('name', 'owner__username')
     raw_id_fields = ('owner', 'members', 'books')
+
+@admin.register(Partner)
+class PartnerAdmin(admin.ModelAdmin):
+    list_display = ('name', 'website', 'is_active')
+    search_fields = ('name',)
+    autocomplete_fields = ('members',)
+
+class SeriesDayInline(admin.StackedInline):
+    model = SeriesDay
+    extra = 1
+    fields = ('number', 'title', ('book', 'chapter', 'verses'), 'content')
+
+@admin.register(Series)
+class SeriesAdmin(admin.ModelAdmin):
+    list_display = ('title', 'partner', 'is_published', 'created_at')
+    list_filter = ('is_published', 'partner')
+    search_fields = ('title', 'partner__name')
+    autocomplete_fields = ('partner',)
+    inlines = [SeriesDayInline]
 
 # Customize Admin Site
 admin.site.site_header = "Strahan: administración"

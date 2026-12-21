@@ -19,3 +19,13 @@ class IsOwnerOrReadOnly(BasePermission):
         if hasattr(obj, 'bible_version'):  # Verses belong to whoever uploaded the Bible
             obj = obj.bible_version
         return obj.owner if hasattr(obj, 'owner') else obj.user
+
+
+class IsCommentOwnerOrReadOnly(IsOwnerOrReadOnly):
+    """The author of a devotional or an article can also delete what others say on it"""
+
+    def has_object_permission(self, request, view, obj):
+        writing = obj.devotional or obj.blog
+        if request.method == 'DELETE' and writing and writing.user == request.user:
+            return True
+        return super().has_object_permission(request, view, obj)

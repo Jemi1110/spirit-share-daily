@@ -10,6 +10,7 @@ interface Person {
 export interface BookDocument {
   id: string;
   name: string;
+  cover_url: string | null;
   file: string;
   file_type: string;
   owner: Person;

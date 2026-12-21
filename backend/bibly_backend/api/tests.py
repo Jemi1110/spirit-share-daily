@@ -1,17 +1,24 @@
+import importlib
+import io
 import json
 import tempfile
+import zipfile
 from datetime import timedelta
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.utils import timezone
+from PIL import Image
 from rest_framework.test import APIClient, APITestCase
 
 from .models import (
     BibleVersion, Blog, BookHighlight, Comment, Devotional, Document,
-    Post, PrayerRequest, ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress, StudyMaterial, Verse
+    Partner, Post, PrayerRequest, ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress, Series, SeriesDay, Shelf,
+    StudyMaterial, Verse
 )
 
 User = get_user_model()
@@ -304,6 +311,168 @@ class PrayerRequestTests(PermissionsTestCase):
     def test_description_is_optional(self):
         response = self.as_ana.post('/api/prayers/', {'title': 'Por trabajo', 'description': ''}, format='json')
         self.assertEqual(response.status_code, 201)
+
+    def test_only_the_author_marks_it_as_answered(self):
+        url = f"/api/prayers/{PrayerRequest.objects.create(user=self.ana, title='t', description='').id}/"
+        self.assertEqual(self.as_beto.patch(url, {'is_answered': True}, format='json').status_code, 403)
+        self.assertIsNotNone(self.as_ana.patch(url, {'is_answered': True}, format='json').data['answered_at'])
+        self.assertIsNone(self.as_ana.patch(url, {'is_answered': False}, format='json').data['answered_at'])
+
+    def test_each_reader_knows_if_they_prayed(self):
+        url = f"/api/prayers/{PrayerRequest.objects.create(user=self.ana, title='t', description='').id}/"
+        self.as_beto.post(f'{url}pray/')
+        self.assertTrue(self.as_beto.get(url).data['has_prayed'])
+        self.assertFalse(self.as_ana.get(url).data['has_prayed'])
+        self.assertFalse(self.as_anonymous.get(url).data['has_prayed'])
+
+
+class AmenTests(PermissionsTestCase):
+    def test_saying_amen_and_taking_it_back(self):
+        for path, model in (('devotionals', Devotional), ('blogs', Blog)):
+            with self.subTest(path=path):
+                url = f"/api/{path}/{model.objects.create(user=self.ana, title='t', content='c').id}/"
+                self.assertEqual(self.as_anonymous.post(f'{url}amen/').status_code, 401)
+                self.as_beto.post(f'{url}amen/')
+                data = self.as_beto.post(f'{url}amen/').data
+                self.assertEqual((data['amen_count'], data['has_amen']), (1, True))
+                data = self.as_ana.get(url).data
+                self.assertEqual((data['amen_count'], data['has_amen']), (1, False))
+                self.assertNotIn('amen_by', data)
+                data = self.as_beto.delete(f'{url}amen/').data
+                self.assertEqual((data['amen_count'], data['has_amen']), (0, False))
+
+
+class WritingCommentTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.urls = [
+            f"/api/{path}/{model.objects.create(user=self.ana, title='t', content='c').id}/"
+            for path, model in (('devotionals', Devotional), ('blogs', Blog))
+        ]
+
+    def comment(self, client, url, text='hola'):
+        return client.post(f'{url}comments/', {'content': text}, format='json')
+
+    def test_everyone_reads_and_members_comment(self):
+        for url in self.urls:
+            with self.subTest(url=url):
+                self.assertEqual(self.comment(self.as_anonymous, url).status_code, 401)
+                self.assertEqual(self.comment(self.as_beto, url, '  ').status_code, 400)
+                self.assertEqual(self.comment(self.as_beto, url, 'x' * 2001).status_code, 400)
+                self.assertEqual(self.comment(self.as_beto, url).status_code, 201)
+                response = self.as_anonymous.get(f'{url}comments/')
+                self.assertEqual([item['user']['username'] for item in response.data], ['beto'])
+                self.assertNotContains(response, '@example.test')
+                self.assertEqual(self.as_ana.get(url).data['comment_count'], 1)
+
+    def test_its_author_and_the_author_of_the_text_can_delete_it(self):
+        caro = User.objects.create_user(username='caro', email='caro@example.test', password='test-pass')
+        as_caro = APIClient()
+        as_caro.force_authenticate(caro)
+        for url in self.urls:
+            for client in (self.as_beto, self.as_ana):
+                with self.subTest(url=url):
+                    item = f"/api/comments/{self.comment(self.as_beto, url).data['id']}/"
+                    self.assertEqual(as_caro.delete(item).status_code, 403)
+                    self.assertEqual(self.as_ana.patch(item, {'content': 'n'}, format='json').status_code, 403)
+                    self.assertEqual(client.delete(item).status_code, 204)
+
+    def test_tells_the_author_and_who_commented_before(self):
+        notices = lambda client: [
+            (item['user']['username'], item['is_author'])
+            for item in client.get('/api/notifications/').data if item['type'] == 'comment'
+        ]
+        for url in self.urls:
+            self.comment(self.as_beto, url)
+        self.assertEqual(notices(self.as_ana), [('beto', True)] * 2)
+        self.assertEqual(notices(self.as_beto), [])
+        self.comment(self.as_ana, self.urls[0], 'gracias')
+        self.assertEqual(notices(self.as_beto), [('ana', False)])
+        self.assertEqual(len(notices(self.as_ana)), 2)
+
+
+class PartnerTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.partner = Partner.objects.create(name='Aliado')
+        self.partner.members.add(self.ana)
+
+    def publish(self, client, path='devotionals', partner_id=None):
+        data = {'title': 't', 'content': 'c', 'partner_id': partner_id or str(self.partner.id)}
+        return client.post(f'/api/{path}/', data, format='json')
+
+    def test_strahan_is_there_from_the_start(self):
+        self.assertTrue(Partner.objects.filter(name='Strahan').exists())
+
+    def test_only_its_people_publish_in_its_name(self):
+        for path in ('devotionals', 'blogs'):
+            with self.subTest(path=path):
+                self.assertEqual(self.publish(self.as_beto, path).status_code, 400)
+                self.assertEqual(self.publish(self.as_ana, path, 'x').status_code, 400)
+                response = self.publish(self.as_ana, path)
+                self.assertEqual(response.status_code, 201)
+                url = f"/api/{path}/{response.data['id']}/"
+                self.assertEqual(self.as_anonymous.get(url).data['partner']['name'], 'Aliado')
+                # Editing the text doesn't change whose it is
+                self.assertEqual(self.as_ana.put(url, {'title': 'n', 'content': 'c'}).data['partner']['name'], 'Aliado')
+
+    def test_says_who_can_publish_but_not_who_the_others_are(self):
+        url = f'/api/partners/{self.partner.id}/'
+        self.assertTrue(self.as_ana.get(url).data['can_publish'])
+        self.assertFalse(self.as_beto.get(url).data['can_publish'])
+        self.assertFalse(self.as_anonymous.get(url).data['can_publish'])
+        self.assertNotIn('members', self.as_ana.get(url).data)
+        self.assertEqual(self.as_ana.patch(url, {'name': 'n'}).status_code, 405)
+
+    def test_an_inactive_partner_is_hidden(self):
+        writing = self.publish(self.as_ana).data
+        Partner.objects.update(is_active=False)
+        self.assertEqual(self.as_ana.get(f'/api/partners/{self.partner.id}/').status_code, 404)
+        self.assertIsNone(self.as_ana.get(f"/api/devotionals/{writing['id']}/").data['partner'])
+        self.assertEqual(self.publish(self.as_ana).status_code, 400)
+
+
+class SeriesTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.series = Series.objects.create(partner=Partner.objects.get(name='Strahan'), title='Plan', is_published=True)
+        for number in (2, 1):
+            SeriesDay.objects.create(series=self.series, number=number, title=f'Día {number}', content='c')
+        self.url = f'/api/series/{self.series.id}/'
+
+    def test_everyone_reads_what_is_published(self):
+        self.assertEqual([day['number'] for day in self.as_anonymous.get(self.url).data['days']], [1, 2])
+        self.assertEqual(len(self.as_anonymous.get('/api/series/').data), 1)
+        Series.objects.create(partner=self.series.partner, title='Sin días', is_published=True)
+        self.assertEqual(len(self.as_anonymous.get('/api/series/').data), 1)
+        Series.objects.update(is_published=False)
+        self.assertEqual(self.as_ana.get('/api/series/').data, [])
+        self.assertEqual(self.as_ana.get(self.url).status_code, 404)
+
+    def test_each_reader_has_their_own_progress(self):
+        read = f'{self.url}days/1/read/'
+        self.assertEqual(self.as_anonymous.post(read).status_code, 401)
+        self.assertEqual(self.as_ana.post(f'{self.url}days/9/read/').status_code, 404)
+        data = self.as_ana.post(read).data
+        self.assertEqual((data['read_count'], [day['is_read'] for day in data['days']]), (1, [True, False]))
+        self.assertEqual(self.as_ana.get('/api/series/').data[0]['read_count'], 1)
+        self.assertEqual(self.as_beto.get(self.url).data['read_count'], 0)
+        self.assertEqual(self.as_ana.delete(read).data['read_count'], 0)
+
+    def test_the_first_plan_of_strahan_is_a_valid_draft(self):
+        draft = Series.objects.get(title='Cerca, aunque estemos lejos')
+        self.assertFalse(draft.is_published)
+        self.assertEqual([day.number for day in draft.days.all()], [1, 2, 3, 4, 5])
+        for day in draft.days.all():
+            day.full_clean()
+
+    def test_the_passage_must_exist(self):
+        day = lambda **passage: SeriesDay(series=self.series, number=3, title='t', content='c', **passage)
+        day().full_clean()
+        day(book='JHN', chapter=3, verses='16-18').full_clean()
+        for wrong in ({'chapter': 3}, {'book': 'JHN'}, {'book': 'JHN', 'chapter': 22}, {'book': 'JHN', 'chapter': 3, 'verses': 'a'}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValidationError):
+                day(**wrong).full_clean()
 
 
 class BookHighlightPermissionsTests(PermissionsTestCase):
@@ -628,7 +797,7 @@ class ReadingPlanTests(PermissionsTestCase):
         self.assertEqual(self.plan(caro).status_code, 400)
 
 
-class DocumentFileTests(PermissionsTestCase):
+class FilesTestCase(PermissionsTestCase):
     def setUp(self):
         super().setUp()
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -647,6 +816,8 @@ class DocumentFileTests(PermissionsTestCase):
         self.assertEqual(response.status_code, 200)
         return response, b''.join(response.streaming_content)
 
+
+class DocumentFileTests(FilesTestCase):
     def test_the_link_gives_the_file_without_revealing_where_it_is(self):
         document = self.upload()
         self.assertNotIn('/media/', document['file'])
@@ -674,6 +845,142 @@ class DocumentFileTests(PermissionsTestCase):
         document = self.create_document()
         url = self.as_ana.get(f'/api/documents/{document.id}/').data['file']
         self.assertEqual(self.as_anonymous.get(url).status_code, 404)
+
+
+def make_epub(cover=None, version=3):
+    """A small EPUB with its title, two authors and, maybe, a cover"""
+    if cover is None:
+        image = io.BytesIO()
+        Image.new('RGBA', (900, 1350), 'red').save(image, 'PNG')
+        cover = image.getvalue()
+    item = (
+        '<item id="img" href="im%C3%A1genes/uno.png" media-type="image/png" properties="cover-image"/>' if version == 3
+        else '<item id="img" href="im%C3%A1genes/uno.png" media-type="image/png"/>'
+    )
+    book = io.BytesIO()
+    with zipfile.ZipFile(book, 'w') as file:
+        file.writestr('META-INF/container.xml', (
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'
+        ))
+        file.writestr('OEBPS/content.opf', (
+            '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata>'
+            '<dc:title> El  título </dc:title><dc:creator>Marta Ruiz</dc:creator><dc:creator>Luis Gil</dc:creator>'
+            f'<meta name="cover" content="img"/></metadata><manifest>{item}</manifest></package>'
+        ))
+        file.writestr('OEBPS/imágenes/uno.png', cover)
+    return book.getvalue()
+
+
+class BookDetailsTests(FilesTestCase):
+    def upload_book(self, name='libro.epub', **kwargs):
+        file = SimpleUploadedFile('libro.epub', make_epub(**kwargs))
+        return self.as_ana.post('/api/documents/', {'name': name, 'file': file}).data
+
+    def test_title_author_and_cover_come_from_the_book(self):
+        for version in (2, 3):
+            data = self.upload_book(version=version)
+            self.assertEqual((data['name'], data['author']), ('El título', 'Marta Ruiz, Luis Gil'))
+            response, content = self.read(data['cover_url'])
+            self.assertEqual(response['Content-Type'], 'image/jpeg')
+            with Image.open(io.BytesIO(content)) as cover:
+                self.assertEqual((cover.format, cover.size), ('JPEG', (480, 720)))
+            self.assertEqual(self.read(data['file'])[1][:2], b'PK')
+
+    def test_a_chosen_name_is_kept_and_only_the_owner_edits_it(self):
+        data = self.upload_book(name='Mi libro')
+        self.assertEqual(data['name'], 'Mi libro')
+        url = f"/api/documents/{data['id']}/"
+        self.assertEqual(self.as_ana.patch(url, {'author': 'Otra'}, format='json').data['author'], 'Otra')
+        Document.objects.get().collaborators.add(self.beto)
+        self.assertEqual(self.as_beto.patch(url, {'author': 'No'}, format='json').status_code, 403)
+
+    def test_a_wrong_cover_does_not_stop_the_upload(self):
+        data = self.upload_book(cover=b'<svg onload="alert(1)"/>')
+        self.assertEqual((data['name'], data['cover_url']), ('El título', None))
+
+    def test_cover_links_expire_and_cannot_be_made_up(self):
+        url = self.upload_book()['cover_url']
+        self.assertEqual(self.as_anonymous.get('/api/document-covers/x.1:abc/').status_code, 403)
+        later = timezone.now().timestamp() + 3 * 24 * 60 * 60
+        with mock.patch('api.document_links.time.time', return_value=later):
+            self.assertEqual(self.as_anonymous.get(url).status_code, 403)
+
+    def test_books_uploaded_before_get_their_details(self):
+        self.upload_book()
+        Document.objects.update(name='libro.epub', author='', cover='')
+        missing = self.create_document()
+        importlib.import_module('api.migrations.0015_details_of_uploaded_books').read_details(apps, None)
+        document = Document.objects.exclude(pk=missing.pk).get()
+        self.assertEqual((document.name, document.author), ('El título', 'Marta Ruiz, Luis Gil'))
+        self.assertTrue(document.cover)
+
+
+class LibraryTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.book = self.create_document()
+        self.url = f'/api/library/{self.book.id}/'
+
+    def read_until(self, percentage):
+        self.as_ana.post('/api/reading-progress/', {
+            'document_id': str(self.book.id), 'total_chapters': 9, 'read_percentage': percentage,
+        }, format='json')
+
+    def get_status(self):
+        return self.as_ana.get('/api/library/').data[0]['status']
+
+    def test_status_follows_the_reading(self):
+        self.assertEqual(self.get_status(), '')
+        self.read_until(0)
+        self.assertEqual(self.get_status(), '')
+        self.read_until(40)
+        self.assertEqual(self.as_ana.get('/api/library/').data[0]['percentage'], 40)
+        self.assertEqual(self.get_status(), 'reading')
+        self.read_until(100)
+        self.assertEqual(self.get_status(), 'finished')
+
+    def test_a_chosen_status_only_moves_forward(self):
+        self.read_until(40)
+        self.as_ana.patch(self.url, {'status': 'want'}, format='json')
+        self.assertEqual(self.get_status(), 'want')
+        self.read_until(41)
+        self.assertEqual(self.get_status(), 'reading')
+        self.as_ana.patch(self.url, {'status': 'finished'}, format='json')
+        self.read_until(5)
+        self.assertEqual(self.get_status(), 'finished')
+        self.assertEqual(self.as_ana.patch(self.url, {'status': ''}, format='json').data['status'], 'reading')
+
+    def test_only_books_the_user_can_open(self):
+        self.assertEqual(self.as_beto.get('/api/library/').data, [])
+        self.assertEqual(self.as_beto.patch(self.url, {'status': 'want'}, format='json').status_code, 404)
+        self.assertEqual(self.as_ana.patch(self.url, {'status': 'x'}, format='json').status_code, 400)
+        self.assertEqual(self.as_ana.patch(self.url, {}, format='json').status_code, 400)
+        self.assertEqual(self.as_anonymous.get('/api/library/').status_code, 401)
+
+    def test_shelves_are_private(self):
+        shelf = self.as_ana.post('/api/shelves/', {'name': 'Verano', 'icon': 'sun'}, format='json').data
+        self.assertEqual(shelf['icon'], 'sun')
+        self.assertEqual(self.as_ana.post('/api/shelves/', {'name': 'x', 'icon': 'y'}, format='json').status_code, 400)
+        url = f"/api/shelves/{shelf['id']}/"
+        book = {'document': str(self.book.id)}
+        self.assertEqual(self.as_ana.post(f'{url}add_book/', book, format='json').data['books'], [str(self.book.id)])
+        self.assertEqual(self.as_beto.get('/api/shelves/').data, [])
+        self.assertEqual(self.as_beto.delete(url).status_code, 404)
+        self.assertEqual(self.as_ana.patch(url, {'name': 'Otoño'}, format='json').data['name'], 'Otoño')
+        self.assertEqual(self.as_ana.post(f'{url}remove_book/', book, format='json').data['books'], [])
+        self.assertEqual(self.as_ana.delete(url).status_code, 204)
+        self.assertTrue(Document.objects.filter(pk=self.book.pk).exists())
+
+    def test_shelves_only_take_books_the_user_can_open(self):
+        shelf = Shelf.objects.create(user=self.beto, name='Mío')
+        url = f'/api/shelves/{shelf.id}/'
+        book = {'document': str(self.book.id)}
+        self.assertEqual(self.as_beto.post(f'{url}add_book/', book, format='json').status_code, 404)
+        self.book.collaborators.add(self.beto)
+        self.assertEqual(len(self.as_beto.post(f'{url}add_book/', book, format='json').data['books']), 1)
+        self.book.collaborators.remove(self.beto)
+        self.assertEqual(self.as_beto.get(url).data['books'], [])
 
 
 class TranslationTests(APITestCase):

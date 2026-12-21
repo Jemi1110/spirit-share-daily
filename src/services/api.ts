@@ -242,6 +242,23 @@ export const devotionalAPI = {
   create: (data: any) => apiCall('/devotionals/', { method: 'POST', body: JSON.stringify(data) }),
   update: (id: string, data: any) => apiCall(`/devotionals/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) => apiCall(`/devotionals/${id}/`, { method: 'DELETE' }),
+  setAmen: (id: string, isOn: boolean) => apiCall(`/devotionals/${id}/amen/`, { method: isOn ? 'POST' : 'DELETE' }),
+  getComments: (id: string) => apiCall(`/devotionals/${id}/comments/`, { method: 'GET' }),
+  addComment: (id: string, content: string) =>
+    apiCall(`/devotionals/${id}/comments/`, { method: 'POST', body: JSON.stringify({ content }) }),
+};
+
+// Partners and their devotionals of several days
+export const partnerAPI = {
+  getAll: () => apiCall('/partners/', { method: 'GET' }),
+  getById: (id: string) => apiCall(`/partners/${id}/`, { method: 'GET' }),
+};
+
+export const seriesAPI = {
+  getAll: () => apiCall('/series/', { method: 'GET' }),
+  getById: (id: string) => apiCall(`/series/${id}/`, { method: 'GET' }),
+  setRead: (id: string, day: number, isRead: boolean) =>
+    apiCall(`/series/${id}/days/${day}/read/`, { method: isRead ? 'POST' : 'DELETE' }),
 };
 
 // Prayer requests endpoints
@@ -249,6 +266,8 @@ export const prayerAPI = {
   getAll: () => apiCall('/prayers/', { method: 'GET' }),
   create: (data: any) => apiCall('/prayers/', { method: 'POST', body: JSON.stringify(data) }),
   markPrayed: (id: string) => apiCall(`/prayers/${id}/pray/`, { method: 'POST' }),
+  setAnswered: (id: string, isAnswered: boolean) =>
+    apiCall(`/prayers/${id}/`, { method: 'PATCH', body: JSON.stringify({ is_answered: isAnswered }) }),
   delete: (id: string) => apiCall(`/prayers/${id}/`, { method: 'DELETE' }),
 };
 
@@ -281,6 +300,10 @@ export const blogAPI = {
   create: (data: any) => apiCall('/blogs/', { method: 'POST', body: JSON.stringify(data) }),
   update: (id: string, data: any) => apiCall(`/blogs/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id: string) => apiCall(`/blogs/${id}/`, { method: 'DELETE' }),
+  setAmen: (id: string, isOn: boolean) => apiCall(`/blogs/${id}/amen/`, { method: isOn ? 'POST' : 'DELETE' }),
+  getComments: (id: string) => apiCall(`/blogs/${id}/comments/`, { method: 'GET' }),
+  addComment: (id: string, content: string) =>
+    apiCall(`/blogs/${id}/comments/`, { method: 'POST', body: JSON.stringify({ content }) }),
 };
 
 // User profile endpoints
@@ -292,18 +315,30 @@ export const userAPI = {
 };
 
 // Document endpoints
+export const libraryAPI = {
+  getAll: () => apiCall('/library/', { method: 'GET' }),
+  setStatus: (documentId: string, status: string) =>
+    apiCall(`/library/${documentId}/`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+};
+
+export const shelfAPI = {
+  getAll: () => apiCall('/shelves/', { method: 'GET' }),
+  create: (data: { name: string; icon: string }) => apiCall('/shelves/', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: { name: string; icon: string }) =>
+    apiCall(`/shelves/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) => apiCall(`/shelves/${id}/`, { method: 'DELETE' }),
+  addBook: (id: string, document: string) =>
+    apiCall(`/shelves/${id}/add_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
+  removeBook: (id: string, document: string) =>
+    apiCall(`/shelves/${id}/remove_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
+};
+
 export const documentAPI = {
   getAll: () => apiCall('/documents/', { method: 'GET' }),
   getById: (id: string) => apiCall(`/documents/${id}/`, { method: 'GET' }),
-  upload: (formData: FormData) => {
-    const token = getToken();
-    return fetch(`${BASE_URL}/documents/`, {
-      method: 'POST',
-      headers: { ...(token && { Authorization: `Bearer ${token}` }) },
-      body: formData,
-    }).then(res => res.json());
-  },
-  update: (id: string, data: any) => apiCall(`/documents/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
+  upload: (formData: FormData) => sendForm('/documents/', formData),
+  update: (id: string, data: { name: string; author: string }) =>
+    apiCall(`/documents/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: string) => apiCall(`/documents/${id}/`, { method: 'DELETE' }),
   share: (id: string, email: string) => apiCall(`/documents/${id}/share/`, { 
     method: 'POST', 

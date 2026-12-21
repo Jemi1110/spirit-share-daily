@@ -1,9 +1,13 @@
 import secrets
 from datetime import timedelta
 
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 import uuid
+
+from .bible_books import BOOK_CHOICES, CHAPTER_COUNTS
 
 class User(AbstractUser):
     """Extended User model"""
@@ -71,6 +75,83 @@ class Highlight(models.Model):
     def __str__(self):
         return f"{self.user.username} - {self.verse}"
 
+class Partner(models.Model):
+    """An organization that publishes for everyone. Strahan itself is one, made by a migration"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField('nombre', max_length=100, unique=True)
+    about = models.TextField('quiénes son', blank=True)
+    website = models.URLField('página web', blank=True)
+    logo = models.ImageField(upload_to='partners/', blank=True, help_text='Cuadrado, de 400 píxeles o más.')
+    members = models.ManyToManyField(
+        User, related_name='partners', blank=True, verbose_name='quiénes publican en su nombre',
+        help_text='Al escribir en Comunidad podrán elegir publicar como este aliado.'
+    )
+    is_active = models.BooleanField('activo', default=True, help_text='Al desactivarlo se ocultan su página y sus planes.')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+        verbose_name = 'aliado'
+        verbose_name_plural = 'aliados'
+
+    def __str__(self):
+        return self.name
+
+class SeriesQuerySet(models.QuerySet):
+    def published(self):
+        return self.filter(is_published=True, partner__is_active=True, days__isnull=False).distinct()
+
+class Series(models.Model):
+    """A devotional that lasts several days, made by a partner"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    partner = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name='series', verbose_name='aliado')
+    title = models.CharField('título', max_length=150)
+    description = models.TextField('descripción', blank=True)
+    cover = models.ImageField('portada', upload_to='series/', blank=True, help_text='Horizontal, de 1200 × 675 píxeles.')
+    is_published = models.BooleanField('publicado', default=False, help_text='Mientras no lo marques, nadie más lo ve.')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = SeriesQuerySet.as_manager()
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'plan devocional'
+        verbose_name_plural = 'planes devocionales'
+
+    def __str__(self):
+        return self.title
+
+class SeriesDay(models.Model):
+    series = models.ForeignKey(Series, on_delete=models.CASCADE, related_name='days')
+    number = models.PositiveSmallIntegerField('día', validators=[MinValueValidator(1)])
+    title = models.CharField('título', max_length=150)
+    book = models.CharField('libro de la Biblia', max_length=3, choices=BOOK_CHOICES, blank=True)
+    chapter = models.PositiveSmallIntegerField('capítulo', null=True, blank=True)
+    verses = models.CharField(
+        'versículos', max_length=7, blank=True, help_text='Uno (16) o varios (1-6). Vacío, todo el capítulo.',
+        validators=[RegexValidator(r'^\d{1,3}(-\d{1,3})?$', 'Escribe 16 o 1-6.')]
+    )
+    content = models.TextField('texto')
+    read_by = models.ManyToManyField(User, related_name='series_days_read', blank=True, editable=False)
+
+    class Meta:
+        ordering = ['number']
+        constraints = [models.UniqueConstraint(fields=['series', 'number'], name='one_text_per_series_day')]
+        verbose_name = 'día'
+        verbose_name_plural = 'días'
+
+    def __str__(self):
+        return f'Día {self.number}: {self.title}'
+
+    def clean(self):
+        if not self.book:
+            if self.chapter or self.verses:
+                raise ValidationError({'book': 'Elige el libro.'})
+        elif not self.chapter:
+            raise ValidationError({'chapter': 'Escribe el capítulo.'})
+        elif self.chapter > CHAPTER_COUNTS[self.book]:
+            raise ValidationError({'chapter': f'{self.get_book_display()} tiene {CHAPTER_COUNTS[self.book]} capítulos.'})
+
 class Devotional(models.Model):
     """User-created devotionals"""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -78,6 +159,8 @@ class Devotional(models.Model):
     content = models.TextField()
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='devotionals')
     verses = models.ManyToManyField(Verse, related_name='devotionals', blank=True)
+    amen_by = models.ManyToManyField(User, related_name='amen_devotionals', blank=True)
+    partner = models.ForeignKey(Partner, on_delete=models.SET_NULL, related_name='devotionals', null=True, blank=True, verbose_name='aliado')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -122,8 +205,10 @@ class Document(models.Model):
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
+    author = models.CharField(max_length=255, blank=True)
     description = models.TextField(blank=True)
     file = models.FileField(upload_to='documents/%Y/%m/')
+    cover = models.ImageField(upload_to='covers/', blank=True)  # Taken from the EPUB
     file_type = models.CharField(max_length=10, choices=DOCUMENT_TYPES)
     file_size = models.BigIntegerField()  # Size in bytes
     is_bible = models.BooleanField(default=False)
@@ -222,11 +307,13 @@ class Post(models.Model):
         return f"{self.user.username} - {self.created_at}"
 
 class Comment(models.Model):
-    """Comments on posts or verses"""
+    """Comments on posts, verses, devotionals or articles"""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='comments')
     post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name='comments', null=True, blank=True)
     verse = models.ForeignKey(Verse, on_delete=models.CASCADE, related_name='comments', null=True, blank=True)
+    devotional = models.ForeignKey(Devotional, on_delete=models.CASCADE, related_name='comments', null=True, blank=True)
+    blog = models.ForeignKey('Blog', on_delete=models.CASCADE, related_name='comments', null=True, blank=True)
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
     
@@ -243,6 +330,8 @@ class Blog(models.Model):
     content = models.TextField()
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blogs', null=True, blank=True)
     image = models.ImageField(upload_to='blogs/', null=True, blank=True)
+    amen_by = models.ManyToManyField(User, related_name='amen_blogs', blank=True)
+    partner = models.ForeignKey(Partner, on_delete=models.SET_NULL, related_name='blogs', null=True, blank=True, verbose_name='aliado')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -518,6 +607,54 @@ class ReadingProgress(models.Model):
         if self.total_chapters == 0:
             return 0
         return round((self.current_chapter / self.total_chapters) * 100, 1)
+
+class BookStatus(models.Model):
+    """What someone said about a book. Without one, it comes from their reading progress"""
+    WANT, READING, FINISHED = 'want', 'reading', 'finished'
+    CHOICES = [(WANT, 'Want to read'), (READING, 'Reading'), (FINISHED, 'Finished')]
+    ORDER = ['', WANT, READING, FINISHED]
+    FINISHED_PERCENTAGE = 99  # The last pages are often credits
+    
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='book_statuses')
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='statuses')
+    status = models.CharField(max_length=10, choices=CHOICES)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'document'], name='one_status_per_book')]
+    
+    def __str__(self):
+        return f'{self.user.username} - {self.document.name}: {self.status}'
+    
+    @classmethod
+    def resolve(cls, chosen, progress):
+        """Reading moves a book forward after they chose its status, but never back"""
+        percentage = progress.progress_percentage if progress else 0
+        read = cls.FINISHED if percentage >= cls.FINISHED_PERCENTAGE else cls.READING if percentage > 0 else ''
+        if not chosen:
+            return read
+        has_read_since = progress is not None and progress.last_read_at > chosen.updated_at
+        if has_read_since and cls.ORDER.index(read) > cls.ORDER.index(chosen.status):
+            return read
+        return chosen.status
+
+class Shelf(models.Model):
+    """A person's own way to sort their books. Nobody else sees it"""
+    # Drawn by the app, in src/components/library/icons.ts
+    ICONS = ['book', 'heart', 'star', 'sun', 'moon', 'coffee', 'sprout', 'flower', 'church', 'prayer', 'study', 'gift']
+    
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='shelves')
+    name = models.CharField(max_length=60)
+    icon = models.CharField(max_length=20, choices=[(icon, icon) for icon in ICONS], default='book')
+    books = models.ManyToManyField(Document, related_name='shelves', blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['created_at']
+    
+    def __str__(self):
+        return self.name
 
 class ReadingDay(models.Model):
     """How long someone read on a day. The date is the reader's, not the server's."""

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ApiError, getToken, groupAPI } from '@/services/api';
 
@@ -10,6 +10,7 @@ export interface Member {
 export interface GroupBook {
   id: string;
   name: string;
+  cover_url: string | null;
   owner: Member;
 }
 
@@ -65,13 +66,17 @@ export const useGroup = (id: string) => useQuery({
   retry,
 });
 
-export const useGroupActivity = (id: string) => useQuery({
+const activityQuery = (id: string) => ({
   queryKey: ['groups', id, 'activity'],
   queryFn: () => groupAPI.getActivity(id) as Promise<GroupActivity>,
   enabled: !!getToken(),
-  refetchInterval: 30_000,
   retry,
 });
+
+export const useGroupActivity = (id: string) => useQuery({ ...activityQuery(id), refetchInterval: 30_000 });
+
+/** The activity of several groups, in the same order */
+export const useGroupActivities = (ids: string[]) => useQueries({ queries: ids.map(activityQuery) }).map(query => query.data);
 
 export const useGroupInvitation = (code: string) => useQuery({
   queryKey: ['group-invitation', code],

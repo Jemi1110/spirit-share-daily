@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { AmenButton } from '@/components/community/AmenButton';
+import { WritingComments } from '@/components/community/WritingComments';
 import Layout from '@/components/Layout';
+import { PartnerLogo } from '@/components/series/PartnerLogo';
 import { Button } from '@/components/ui/button';
 import { WritingEditor } from '@/components/WritingEditor';
 import { useProfile } from '@/hooks/useProfile';
@@ -46,13 +49,21 @@ export const WritingDetail = ({ kind }: { kind: WritingKind }) => {
         {writing && !isEditing && (
           <article className="mt-6">
             <h1 className="text-balance break-words font-serif text-5xl leading-[1.1] sm:text-6xl">{writing.title}</h1>
+            {writing.partner && (
+              <Link to={`/partners/${writing.partner.id}`} className="mt-6 inline-flex items-center gap-3 rounded-xl font-medium underline-offset-4 hover:underline">
+                <PartnerLogo partner={writing.partner} />
+                {writing.partner.name}
+              </Link>
+            )}
             <p className="mt-5 text-sm text-muted-foreground">
               <span className="font-medium text-foreground">{writing.user.username}</span>,{' '}
               {formatDate(writing.created_at)}, {getReadingMinutes(writing.content)} min de lectura
             </p>
             <div className="mt-10 whitespace-pre-wrap break-words text-lg leading-relaxed">{writing.content}</div>
+            <AmenButton kind={kind} writing={writing} className="mt-10" />
           </article>
         )}
+        {writing && !isEditing && <WritingComments kind={kind} writing={writing} />}
       </div>
     </Layout>
   );

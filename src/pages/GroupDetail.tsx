@@ -110,7 +110,7 @@ const Books = ({ group, activity, currentUserId }: SectionProps) => {
 
           return (
             <li key={book.id} className="surface flex items-start gap-6">
-              <BookCover id={book.id} title={book.name} className="hidden w-28 shrink-0 sm:flex" />
+              <BookCover id={book.id} title={book.name} url={book.cover_url} className="hidden w-28 shrink-0 sm:flex" />
               <div className="min-w-0 flex-1 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">

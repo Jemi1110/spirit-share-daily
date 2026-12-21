@@ -1,22 +1,34 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Plus } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { EmptyState } from '@/components/EmptyState';
+import { GroupCard } from '@/components/groups/GroupCard';
+import { GroupIdeas, type GroupIdea } from '@/components/groups/GroupIdeas';
+import { GroupNotes } from '@/components/groups/GroupNotes';
+import { JoinGroup } from '@/components/groups/JoinGroup';
 import Layout from '@/components/Layout';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { useGroupMutation, useGroups, type Group } from '@/hooks/useGroups';
+import { useGroupActivities, useGroupMutation, useGroups, type Group } from '@/hooks/useGroups';
+import { usePlans } from '@/hooks/usePlans';
 import { groupAPI } from '@/services/api';
-import { plural } from '@/utils/format';
 
-const MAX_FACES = 4;
+const NEW_GROUP: GroupIdea = { name: '', description: '' };
 
 const Groups = () => {
   const { data: groups, isPending, isError, refetch } = useGroups();
-  const [isCreating, setIsCreating] = useState(false);
+  const { data: plans = [] } = usePlans();
+  const activities = useGroupActivities(groups?.map(group => group.id) || []);
+  // What the form of a new group starts with, while it's open
+  const [draft, setDraft] = useState<GroupIdea | null>(null);
+
+  const pickIdea = (idea: GroupIdea) => {
+    setDraft(idea);
+    window.scrollTo({ top: 0 });
+  };
 
   return (
     <Layout>
@@ -24,62 +36,56 @@ const Groups = () => {
         <PageHeader
           title="Grupos de lectura"
           description="Lean el mismo libro y compartan notas al margen."
-          action={!isCreating && <Button onClick={() => setIsCreating(true)}><Plus />Crear grupo</Button>}
+          action={!draft && <Button onClick={() => setDraft(NEW_GROUP)}><Plus />Crear grupo</Button>}
         />
 
-        {isCreating && <CreateGroupForm onCancel={() => setIsCreating(false)} />}
+        {draft && <CreateGroupForm key={draft.name} initial={draft} onCancel={() => setDraft(null)} />}
 
-        {isPending && <p role="status" className="text-muted-foreground">Cargando grupos…</p>}
-        {isError && (
-          <div className="space-y-3">
-            <p>No se pudieron cargar tus grupos.</p>
-            <Button variant="outline" onClick={() => refetch()}>Intentar otra vez</Button>
+        <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="min-w-0 space-y-10">
+            {isPending && <p role="status" className="text-muted-foreground">Cargando grupos…</p>}
+            {isError && (
+              <div className="space-y-3">
+                <p>No se pudieron cargar tus grupos.</p>
+                <Button variant="outline" onClick={() => refetch()}>Intentar otra vez</Button>
+              </div>
+            )}
+
+            {groups?.length === 0 && (
+              <EmptyState title="Todavía no estás en ningún grupo">
+                Elige una idea, crea el grupo y comparte su enlace. O pega el que te hayan mandado.
+              </EmptyState>
+            )}
+
+            {groups && groups.length > 0 && (
+              <>
+                <section aria-label="Tus grupos">
+                  <ul className="grid gap-4 md:grid-cols-2">
+                    {groups.map((group, index) => (
+                      <li key={group.id}><GroupCard group={group} activity={activities[index]} plans={plans} /></li>
+                    ))}
+                  </ul>
+                </section>
+                <GroupNotes groups={groups.map((group, index) => ({ group, activity: activities[index] }))} />
+              </>
+            )}
           </div>
-        )}
 
-        {groups?.length === 0 && !isCreating && (
-          <EmptyState title="Todavía no estás en ningún grupo">
-            Crea uno e invita a tus amigos, o pide el enlace de invitación a alguien que ya tenga grupo.
-          </EmptyState>
-        )}
-
-        {groups && groups.length > 0 && (
-          <ul className="grid gap-4 md:grid-cols-2">
-            {groups.map(group => (
-              <li key={group.id}>
-                <Link
-                  to={`/groups/${group.id}`}
-                  className="surface flex h-full flex-col transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <h2 className="break-words text-xl font-medium tracking-tight">{group.name}</h2>
-                  {group.description && <p className="mt-1 line-clamp-2 break-words text-muted-foreground">{group.description}</p>}
-                  <div className="mt-auto flex items-center gap-3 pt-6">
-                    <span aria-hidden className="flex -space-x-2">
-                      {group.members.slice(0, MAX_FACES).map(member => (
-                        <span key={member.id} className="flex h-9 w-9 items-center justify-center rounded-full bg-muted text-xs font-medium uppercase ring-2 ring-card">
-                          {member.username.slice(0, 2)}
-                        </span>
-                      ))}
-                    </span>
-                    <span className="text-sm text-muted-foreground">
-                      {plural(group.members.length, 'miembro', 'miembros')}, {plural(group.books.length, 'libro', 'libros')}
-                    </span>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+          <div className="min-w-0 space-y-4">
+            <JoinGroup />
+            <GroupIdeas onPick={pickIdea} />
+          </div>
+        </div>
       </div>
     </Layout>
   );
 };
 
-const CreateGroupForm = ({ onCancel }: { onCancel: () => void }) => {
+const CreateGroupForm = ({ initial, onCancel }: { initial: GroupIdea; onCancel: () => void }) => {
   const navigate = useNavigate();
   const id = useId();
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description);
   const create = useGroupMutation(
     (data: { name: string; description: string }) => groupAPI.create(data) as Promise<Group>,
     'No se pudo crear el grupo'

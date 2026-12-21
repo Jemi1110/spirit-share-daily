@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { getToken, notificationAPI } from '@/services/api';
 
 interface Notification {
-  type: 'friend_request' | 'nudge' | 'note' | 'bible_note';
+  type: 'friend_request' | 'nudge' | 'note' | 'bible_note' | 'comment';
   user: { id: number; username: string };
   created_at: string;
   id?: string;
@@ -23,6 +23,9 @@ interface Notification {
   reference?: string;
   text?: string;
   has_audio?: boolean;
+  /** Of a comment: where it is, and whether the text is the user's */
+  kind?: 'devotionals' | 'blog';
+  is_author?: boolean;
 }
 
 const SEEN_KEY = 'notifications-seen-at';
@@ -39,6 +42,11 @@ const describe = (item: Notification): { text: string; to: string } => {
       return {
         text: `comentó tu subrayado en ${item.document_title}${note}`,
         to: `/collaborative-reader/${item.document_id}?nota=${encodeURIComponent(item.id!)}`,
+      };
+    case 'comment':
+      return {
+        text: `${item.is_author ? 'comentó tu texto' : 'también comentó en'} «${item.document_title}»${note}`,
+        to: `/${item.kind}/${item.id}#comentarios`,
       };
     case 'bible_note':
       return {
@@ -108,7 +116,7 @@ export const NotificationsBell = () => {
         <p className="px-3 pb-2 pt-1 font-medium">Avisos</p>
         {items.length === 0 ? (
           <p className="px-3 pb-3 text-sm text-muted-foreground">
-            Aquí verás cuando alguien te pida ser tu amigo, te recuerde tu devocional o comente tus subrayados.
+            Aquí verás cuando alguien te pida ser tu amigo, te recuerde tu devocional o comente lo que escribes y subrayas.
           </p>
         ) : (
           <ul className="max-h-96 overflow-y-auto">

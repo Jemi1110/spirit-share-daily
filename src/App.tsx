@@ -15,6 +15,8 @@ import Friends from "./pages/Friends";
 import Community from "./pages/Community";
 import DevotionalDetail from "./pages/DevotionalDetail";
 import BlogDetail from "./pages/BlogDetail";
+import PartnerDetail from "./pages/PartnerDetail";
+import SeriesDetail from "./pages/SeriesDetail";
 import Profile from "./pages/Profile";
 import CollaborativeReader from "./pages/CollaborativeReader";
 import Groups from "./pages/Groups";
@@ -81,6 +83,8 @@ const App = () => (
             <Route path="/prayer" element={<Navigate to="/community?ver=oracion" replace />} />
             <Route path="/blog" element={<Navigate to="/community" replace />} />
             <Route path="/blog/:id" element={<BlogDetail />} />
+            <Route path="/series/:id" element={<SeriesDetail />} />
+            <Route path="/partners/:id" element={<PartnerDetail />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/collaborative-reader/:documentId" element={<CollaborativeReader />} />
             <Route path="/collaborative-reader/:documentId/:sessionId" element={<CollaborativeReader />} />

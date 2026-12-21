@@ -18,6 +18,8 @@ from .models import BibleHighlightComment, BookHighlightComment, Document
 MAX_AGE_SECONDS = 60 * 60
 signer = signing.TimestampSigner(salt='document-file')
 audio_signer = signing.Signer(salt='note-audio')
+cover_signer = signing.Signer(salt='document-cover')
+DAY_SECONDS = 24 * 60 * 60
 AUDIO_TYPES = {'.webm': 'audio/webm', '.ogg': 'audio/ogg', '.mp4': 'audio/mp4', '.m4a': 'audio/mp4'}
 
 CONTENT_TYPES = {
@@ -55,6 +57,29 @@ def document_file(request, signature):
     response['Cache-Control'] = 'private, no-store'
     return response
 
+def get_cover_link(document, request):
+    """The same link all day, so the browser keeps the covers instead of loading them on every visit"""
+    day = int(time.time() // DAY_SECONDS)
+    path = reverse('document-cover', kwargs={'signature': cover_signer.sign(f'{document.pk}.{day}')})
+    return request.build_absolute_uri(path)
+
+@require_safe
+def document_cover(request, signature):
+    try:
+        document_id, day = cover_signer.unsign(signature).rsplit('.', 1)
+    except (signing.BadSignature, ValueError):
+        return HttpResponseForbidden('This link is no longer valid.')
+    # Made today or yesterday
+    if int(time.time() // DAY_SECONDS) - int(day) > 1:
+        return HttpResponseForbidden('This link is no longer valid.')
+    document = get_object_or_404(Document, pk=document_id)
+    try:
+        file = document.cover.open('rb')
+    except (FileNotFoundError, ValueError):
+        raise Http404
+    response = FileResponse(file, content_type='image/jpeg')
+    response['Cache-Control'] = f'private, max-age={DAY_SECONDS}'
+    return response
 
 def get_audio_link(comment, request):
     """

@@ -10,6 +10,7 @@ import { DevotionalToday } from "@/components/home/DevotionalToday";
 import { VerseOfTheDay } from "@/components/home/VerseOfTheDay";
 import Layout from "@/components/Layout";
 import { PageHeader } from "@/components/PageHeader";
+import { SeriesRow } from "@/components/series/SeriesRow";
 import { ReadingToday } from "@/components/ReadingToday";
 import { colorVar } from "@/components/reader/colors";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ interface RecentHighlight {
 }
 
 const MAX_HIGHLIGHTS = 4;
+const MAX_BOOKS = 12;
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -62,6 +64,7 @@ const Feed = () => {
     })
     .sort((a, b) => b.lastRead.localeCompare(a.lastRead));
   const current = shelf[0];
+  const others = shelf.slice(1, MAX_BOOKS + 1);
 
   const latest = [...highlights]
     .filter(highlight => documents?.some(document => document.id === highlight.document_id))
@@ -101,7 +104,7 @@ const Feed = () => {
         <div className="space-y-4">
           {current && (
             <section className="surface-ink flex items-center gap-6 sm:gap-8 sm:p-8">
-              <BookCover id={current.id} title={current.name} className="hidden w-32 shrink-0 shadow-xl sm:flex" />
+              <BookCover id={current.id} title={current.name} url={current.cover_url} className="hidden w-32 shrink-0 shadow-xl sm:flex" />
               <div className="min-w-0 flex-1">
                 <h2 className="line-clamp-2 text-balance text-2xl font-medium tracking-tight lg:text-3xl">{current.name}</h2>
                 <p className="mt-4 flex items-baseline gap-2">
@@ -123,27 +126,33 @@ const Feed = () => {
           <ReadingToday />
         </div>
 
-        <ActivityFeed />
+        <SeriesRow title="Sigue tu plan devocional" onlyStarted />
 
-        {shelf.length > 1 && (
-          <section className="space-y-5">
-            <h2 className="text-xl font-medium tracking-tight">Tus libros</h2>
-            <ul className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 lg:grid-cols-5">
-              {shelf.map(book => (
-                <li key={book.id}>
+        {others.length > 0 && (
+          <section aria-labelledby="books-title" className="space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <h2 id="books-title" className="text-xl font-medium tracking-tight">Tus otros libros</h2>
+              <Button variant="ghost" size="sm" asChild><Link to="/bible">Ver biblioteca<ArrowRight /></Link></Button>
+            </div>
+            {/* The padding leaves room for the focus ring and the cover that rises */}
+            <ul className="-mx-4 flex gap-4 overflow-x-auto px-4 py-1.5 [scrollbar-width:none]">
+              {others.map(book => (
+                <li key={book.id} className="w-24 shrink-0 sm:w-28">
                   <Link
                     to={`/collaborative-reader/${book.id}`}
-                    className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+                    className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <BookCover id={book.id} title={book.name} className="transition-transform duration-200 group-hover:-translate-y-1 motion-reduce:transform-none" />
-                    <p className="mt-3 truncate text-sm font-medium">{book.name}</p>
-                    <p className="text-sm text-muted-foreground">{book.percent === 0 ? "Sin empezar" : `${book.percent}% leído`}</p>
+                    <BookCover id={book.id} title={book.name} url={book.cover_url} className="transition-transform duration-200 group-hover:-translate-y-1 motion-reduce:transform-none [&>span:first-child]:text-sm" />
+                    <p className="mt-2 truncate text-sm font-medium">{book.name}</p>
+                    <p className="text-xs text-muted-foreground">{book.percent === 0 ? "Sin empezar" : `${book.percent}% leído`}</p>
                   </Link>
                 </li>
               ))}
             </ul>
           </section>
         )}
+
+        <ActivityFeed />
 
         {latest.length > 0 && (
           <section className="space-y-5">

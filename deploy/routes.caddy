@@ -12,7 +12,7 @@ handle /static/* {
 }
 # Only public pictures. Books and voice notes go through the API's signed links
 handle_path /media/* {
-	@public path /avatars/* /posts/* /blogs/*
+	@public path /avatars/* /posts/* /blogs/* /partners/* /series/*
 	handle @public {
 		root * /app-data/media
 		file_server

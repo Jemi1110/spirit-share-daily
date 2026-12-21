@@ -7,15 +7,17 @@ from rest_framework.response import Response
 
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly, AllowAny
 from django.contrib.auth import get_user_model, authenticate
+from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Count, F, Max, Q
+from django.db.models import Count, Exists, F, Max, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .permissions import IsOwnerOrReadOnly
+from .epub import read_epub
+from .permissions import IsCommentOwnerOrReadOnly, IsOwnerOrReadOnly
 
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -33,7 +35,7 @@ from .models import (
     BibleVersion, Verse, Highlight, Devotional, StudyMaterial, Document,
     PrayerRequest, Post, Comment, Blog, BookHighlight, BookHighlightComment,
     ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress,
-    BibleChapterRead, BibleHighlight, BibleHighlightComment, DevotionalDay, Friendship, Nudge
+    BibleChapterRead, BibleHighlight, BibleHighlightComment, BookStatus, DevotionalDay, Friendship, Nudge, Partner, Series, Shelf
 )
 from .serializers import (
     BibleHighlightCommentSerializer,
@@ -43,7 +45,8 @@ from .serializers import (
     StudyMaterialSerializer, DocumentSerializer, PrayerRequestSerializer, 
     PostSerializer, CommentSerializer, BlogSerializer, BookHighlightSerializer,
     BookHighlightCommentSerializer, GroupInvitationSerializer, ReadingDaySerializer,
-    ReadingGroupSerializer, ReadingPlanSerializer, ReadingProgressSerializer
+    ReadingGroupSerializer, ReadingPlanSerializer, ReadingProgressSerializer,
+    PartnerSerializer, SeriesDetailSerializer, SeriesSerializer, ShelfSerializer
 )
 
 User = get_user_model()
@@ -390,11 +393,78 @@ class NotificationViewSet(viewsets.ViewSet):
                 'reference': note.highlight.reference, 'text': note.text, 'has_audio': bool(note.audio),
             })
 
+        # On the user's texts, and what others answered after the user commented
+        joined = Comment.objects.filter(
+            Q(devotional=OuterRef('devotional')) | Q(blog=OuterRef('blog')), user=user, created_at__lt=OuterRef('created_at')
+        )
+        comments = Comment.objects.filter(
+            Q(devotional__user=user) | Q(blog__user=user) | Exists(joined), created_at__gte=since
+        ).exclude(user=user)
+        for comment in comments.select_related('user', 'devotional', 'blog'):
+            writing = comment.devotional or comment.blog
+            items.append({
+                'type': 'comment', 'user': person(comment), 'created_at': comment.created_at, 'id': str(writing.pk),
+                'kind': 'devotionals' if comment.devotional else 'blog', 'document_title': writing.title,
+                'is_author': writing.user_id == user.id, 'text': comment.content,
+            })
+
         items.sort(key=lambda item: item['created_at'], reverse=True)
         return Response(items[:self.SIZE])
 
-class DevotionalViewSet(viewsets.ModelViewSet):
-    queryset = Devotional.objects.all()
+class PartnerViewSet(viewsets.ReadOnlyModelViewSet):
+    """Who publishes for everyone. They are managed in the admin"""
+    queryset = Partner.objects.filter(is_active=True).prefetch_related('members')
+    serializer_class = PartnerSerializer
+
+class SeriesViewSet(viewsets.ReadOnlyModelViewSet):
+    """Devotionals of several days, for everyone. They are written in the admin"""
+    queryset = Series.objects.published().select_related('partner').prefetch_related('partner__members', 'days')
+
+    def get_serializer_class(self):
+        return SeriesSerializer if self.action == 'list' else SeriesDetailSerializer
+
+    def get_serializer_context(self):
+        user = self.request.user
+        read = set(user.series_days_read.values_list('pk', flat=True)) if user.is_authenticated else set()
+        return {**super().get_serializer_context(), 'read_days': read}
+
+    @action(detail=True, methods=['post', 'delete'], url_path=r'days/(?P<number>\d+)/read', permission_classes=[IsAuthenticated])
+    def read(self, request, pk=None, number=None):
+        """POST marks a day as read, DELETE unmarks it"""
+        series = self.get_object()
+        day = get_object_or_404(series.days, number=number)
+        if request.method == 'POST':
+            day.read_by.add(request.user)
+        else:
+            day.read_by.remove(request.user)
+        return Response(self.get_serializer(series).data)
+
+class WritingMixin:
+    """What people can do with someone's devotional or article"""
+
+    @action(detail=True, methods=['get', 'post'])
+    def comments(self, request, pk=None):
+        writing = self.get_object()
+        if request.method == 'GET':
+            comments = writing.comments.select_related('user')
+            return Response(CommentSerializer(comments, many=True, context=self.get_serializer_context()).data)
+        serializer = CommentSerializer(data=request.data, context=self.get_serializer_context())
+        serializer.is_valid(raise_exception=True)
+        serializer.save(user=request.user, **{writing._meta.model_name: writing})
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post', 'delete'], permission_classes=[IsAuthenticated])
+    def amen(self, request, pk=None):
+        """POST says amen to a text, DELETE takes it back"""
+        writing = self.get_object()
+        if request.method == 'POST':
+            writing.amen_by.add(request.user)
+        else:
+            writing.amen_by.remove(request.user)
+        return Response(self.get_serializer(writing).data)
+
+class DevotionalViewSet(WritingMixin, viewsets.ModelViewSet):
+    queryset = Devotional.objects.select_related('user', 'partner').prefetch_related('verses', 'amen_by', 'comments', 'partner__members')
     serializer_class = DevotionalSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
     
@@ -410,12 +480,19 @@ class StudyMaterialViewSet(viewsets.ModelViewSet):
         serializer.save(user=self.request.user)
 
 class PrayerRequestViewSet(viewsets.ModelViewSet):
-    queryset = PrayerRequest.objects.all()
+    queryset = PrayerRequest.objects.select_related('user').prefetch_related('prayed_by')
     serializer_class = PrayerRequestSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
     
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+    def perform_update(self, serializer):
+        was_answered = serializer.instance.is_answered
+        prayer = serializer.save()
+        if prayer.is_answered != was_answered:
+            prayer.answered_at = timezone.now() if prayer.is_answered else None
+            prayer.save(update_fields=['answered_at'])
     
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
     def pray(self, request, pk=None):
@@ -444,13 +521,13 @@ class PostViewSet(viewsets.ModelViewSet):
 class CommentViewSet(viewsets.ModelViewSet):
     queryset = Comment.objects.all()
     serializer_class = CommentSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
+    permission_classes = [IsAuthenticatedOrReadOnly, IsCommentOwnerOrReadOnly]
     
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
 
-class BlogViewSet(viewsets.ModelViewSet):
-    queryset = Blog.objects.all()
+class BlogViewSet(WritingMixin, viewsets.ModelViewSet):
+    queryset = Blog.objects.select_related('user', 'partner').prefetch_related('amen_by', 'comments', 'partner__members')
     serializer_class = BlogSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
     
@@ -502,7 +579,19 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 except Exception as e:
                     print(f"Error parsing Bible content: {e}")
             
+            details = {}
+            if file_type == 'epub':
+                epub = read_epub(file)
+                # The app sends the name of the file, and the title of the book is better
+                if epub.title and serializer.validated_data['name'] == file.name:
+                    details['name'] = epub.title[:255]
+                if epub.author and not serializer.validated_data.get('author'):
+                    details['author'] = epub.author[:255]
+                if epub.cover:
+                    details['cover'] = ContentFile(epub.cover, name=f'{uuid.uuid4().hex}.jpg')
+            
             serializer.save(
+                **details,
                 owner=self.request.user,
                 file_type=file_type,
                 file_size=file.size,
@@ -593,6 +682,69 @@ class DocumentViewSet(viewsets.ModelViewSet):
             'status': 'public' if document.is_public else 'private',
             'is_public': document.is_public
         })
+
+class LibraryViewSet(viewsets.ViewSet):
+    """How far the user is with each of their books, and the status they gave it"""
+    permission_classes = [IsAuthenticated]
+    lookup_value_regex = '[0-9a-f-]{36}'
+    
+    def list(self, request):
+        progresses = {progress.document_id: progress for progress in request.user.reading_progress.all()}
+        statuses = {status.document_id: status for status in request.user.book_statuses.all()}
+        documents = Document.objects.accessible_to(request.user).values_list('pk', flat=True)
+        return Response([self.describe(pk, statuses.get(pk), progresses.get(str(pk))) for pk in documents])
+    
+    def partial_update(self, request, pk=None):
+        """An empty status forgets the one they chose"""
+        document = get_object_or_404(Document.objects.accessible_to(request.user), pk=pk)
+        field = serializers.ChoiceField(choices=BookStatus.CHOICES, allow_blank=True)
+        value = field.run_validation(request.data.get('status', serializers.empty))
+        chosen = None
+        if value:
+            chosen, _ = BookStatus.objects.update_or_create(
+                user=request.user, document=document, defaults={'status': value}
+            )
+        else:
+            BookStatus.objects.filter(user=request.user, document=document).delete()
+        progress = request.user.reading_progress.filter(document_id=str(document.pk)).first()
+        return Response(self.describe(document.pk, chosen, progress))
+    
+    def describe(self, pk, chosen, progress):
+        return {
+            'document': str(pk),
+            'status': BookStatus.resolve(chosen, progress),
+            'percentage': round(progress.progress_percentage) if progress else 0,
+            'last_read_at': progress.last_read_at if progress else None,
+        }
+
+class ShelfViewSet(viewsets.ModelViewSet):
+    """The user's own shelves"""
+    serializer_class = ShelfSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return self.request.user.shelves.all()
+    
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+    
+    def get_book(self, request):
+        return get_object_or_404(
+            Document.objects.accessible_to(request.user),
+            pk=serializers.UUIDField().run_validation(request.data.get('document'))
+        )
+    
+    @action(detail=True, methods=['post'])
+    def add_book(self, request, pk=None):
+        shelf = self.get_object()
+        shelf.books.add(self.get_book(request))
+        return Response(self.get_serializer(shelf).data)
+    
+    @action(detail=True, methods=['post'])
+    def remove_book(self, request, pk=None):
+        shelf = self.get_object()
+        shelf.books.remove(self.get_book(request))
+        return Response(self.get_serializer(shelf).data)
 
 class BookHighlightViewSet(viewsets.ModelViewSet):
     """ViewSet for managing book highlights (separate from Bible highlights)"""

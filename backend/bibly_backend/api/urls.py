@@ -7,7 +7,7 @@ from .views import (
     DevotionalViewSet, StudyMaterialViewSet, DocumentViewSet, PrayerRequestViewSet,
     PostViewSet, CommentViewSet, BlogViewSet, CustomTokenObtainPairView,
     BookHighlightViewSet, BookHighlightCommentViewSet, ReadingGroupViewSet, ReadingPlanViewSet, ReadingTimeViewSet,
-    ReadingProgressViewSet, get_csrf_token
+    ReadingProgressViewSet, LibraryViewSet, ShelfViewSet, PartnerViewSet, SeriesViewSet, get_csrf_token
 )
 
 router = DefaultRouter()
@@ -23,8 +23,12 @@ router.register(r'activity', ActivityViewSet, basename='activity')
 router.register(r'notifications', NotificationViewSet, basename='notification')
 router.register(r'bible-chapters', BibleChapterReadViewSet, basename='bible-chapter')
 router.register(r'devotionals', DevotionalViewSet)
+router.register(r'partners', PartnerViewSet)
+router.register(r'series', SeriesViewSet)
 router.register(r'materials', StudyMaterialViewSet)
 router.register(r'documents', DocumentViewSet)
+router.register(r'library', LibraryViewSet, basename='library')
+router.register(r'shelves', ShelfViewSet, basename='shelf')
 router.register(r'prayers', PrayerRequestViewSet)
 router.register(r'posts', PostViewSet)
 router.register(r'comments', CommentViewSet)

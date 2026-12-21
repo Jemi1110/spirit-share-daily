@@ -2,11 +2,11 @@ import uuid
 
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .document_links import get_audio_link, get_document_link
+from .document_links import get_audio_link, get_cover_link, get_document_link
 from .models import (
     BibleHighlight, BibleHighlightComment, BibleVersion, Verse, Highlight, Devotional, StudyMaterial, Document,
     PrayerRequest, Post, Comment, Blog, BookHighlight, BookHighlightComment,
-    ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress
+    Partner, ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress, Series, SeriesDay, Shelf
 )
 
 User = get_user_model()
@@ -67,13 +67,89 @@ class HighlightSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'user', 'created_at', 'updated_at']
 
-class DevotionalSerializer(serializers.ModelSerializer):
+def includes_reader(serializer, people):
+    """Whether whoever is asking is one of those people"""
+    request = serializer.context.get('request')
+    return bool(request and request.user.is_authenticated and request.user in people.all())
+
+class PartnerSerializer(serializers.ModelSerializer):
+    can_publish = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Partner
+        fields = ['id', 'name', 'about', 'website', 'logo', 'can_publish']
+
+    def get_can_publish(self, obj):
+        return includes_reader(self, obj.members)
+
+class SeriesSerializer(serializers.ModelSerializer):
+    partner = PartnerSerializer(read_only=True)
+    day_count = serializers.SerializerMethodField()
+    read_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Series
+        fields = ['id', 'title', 'description', 'cover', 'partner', 'day_count', 'read_count']
+
+    def get_day_count(self, obj):
+        return len(obj.days.all())
+
+    def get_read_count(self, obj):
+        return sum(day.pk in self.context['read_days'] for day in obj.days.all())
+
+class SeriesDaySerializer(serializers.ModelSerializer):
+    is_read = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SeriesDay
+        fields = ['number', 'title', 'book', 'chapter', 'verses', 'content', 'is_read']
+
+    def get_is_read(self, obj):
+        return obj.pk in self.context['read_days']
+
+class SeriesDetailSerializer(SeriesSerializer):
+    days = SeriesDaySerializer(many=True, read_only=True)
+
+    class Meta(SeriesSerializer.Meta):
+        fields = SeriesSerializer.Meta.fields + ['days']
+
+class WritingSerializer(serializers.ModelSerializer):
+    """What devotionals and articles have in common. Says how many people said amen, but not who"""
+    amen_count = serializers.SerializerMethodField()
+    has_amen = serializers.SerializerMethodField()
+    comment_count = serializers.SerializerMethodField()
+    partner = serializers.SerializerMethodField()
+    # In whose name it's published. Without it, in the name of the person
+    partner_id = serializers.PrimaryKeyRelatedField(
+        source='partner', queryset=Partner.objects.filter(is_active=True), write_only=True, required=False, allow_null=True,
+        pk_field=serializers.UUIDField()
+    )
+
+    def get_partner(self, obj):
+        if obj.partner and obj.partner.is_active:
+            return PartnerSerializer(obj.partner, context=self.context).data
+
+    def validate_partner_id(self, partner):
+        if partner and not includes_reader(self, partner.members):
+            raise serializers.ValidationError('You cannot publish for this partner.')
+        return partner
+
+    def get_amen_count(self, obj):
+        return len(obj.amen_by.all())
+
+    def get_has_amen(self, obj):
+        return includes_reader(self, obj.amen_by)
+
+    def get_comment_count(self, obj):
+        return len(obj.comments.all())
+
+class DevotionalSerializer(WritingSerializer):
     user = PublicUserSerializer(read_only=True)
     verses = VerseSerializer(many=True, read_only=True)
     
     class Meta:
         model = Devotional
-        fields = '__all__'
+        exclude = ['amen_by']
         read_only_fields = ['id', 'user', 'created_at', 'updated_at']
 
 class StudyMaterialSerializer(serializers.ModelSerializer):
@@ -85,15 +161,19 @@ class StudyMaterialSerializer(serializers.ModelSerializer):
 class PrayerRequestSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
     prayer_count = serializers.SerializerMethodField()
+    has_prayed = serializers.SerializerMethodField()
     
     class Meta:
         model = PrayerRequest
         fields = '__all__'
-        read_only_fields = ['id', 'user', 'prayed_by', 'created_at']
+        read_only_fields = ['id', 'user', 'prayed_by', 'answered_at', 'created_at']
         extra_kwargs = {'description': {'required': False, 'allow_blank': True}}
     
     def get_prayer_count(self, obj):
-        return obj.prayed_by.count()
+        return len(obj.prayed_by.all())
+
+    def get_has_prayed(self, obj):
+        return includes_reader(self, obj.prayed_by)
 
 class CommentSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
@@ -101,7 +181,8 @@ class CommentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Comment
         fields = '__all__'
-        read_only_fields = ['id', 'user', 'created_at']
+        read_only_fields = ['id', 'user', 'devotional', 'blog', 'created_at']
+        extra_kwargs = {'content': {'max_length': 2000}}
 
 class PostSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
@@ -120,14 +201,21 @@ class PostSerializer(serializers.ModelSerializer):
     def get_comments_count(self, obj):
         return obj.comments.count()
 
-class BlogSerializer(serializers.ModelSerializer):
+class BlogSerializer(WritingSerializer):
     user = PublicUserSerializer(read_only=True)
     
     class Meta:
         model = Blog
-        fields = '__all__'
+        exclude = ['amen_by']
         read_only_fields = ['id', 'user', 'created_at', 'updated_at']
-class DocumentSerializer(serializers.ModelSerializer):
+class CoverSerializer(serializers.ModelSerializer):
+    cover_url = serializers.SerializerMethodField()
+    
+    def get_cover_url(self, document):
+        request = self.context.get('request')
+        return get_cover_link(document, request) if document.cover and request else None
+
+class DocumentSerializer(CoverSerializer):
     owner = PublicUserSerializer(read_only=True)
     collaborators = PublicUserSerializer(many=True, read_only=True)
     file_size_mb = serializers.ReadOnlyField()
@@ -135,7 +223,7 @@ class DocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Document
         fields = [
-            'id', 'name', 'description', 'file', 'file_type', 'file_size', 
+            'id', 'name', 'author', 'cover_url', 'description', 'file', 'file_type', 'file_size', 
             'file_size_mb', 'is_bible', 'is_public', 'owner', 'collaborators',
             'tags', 'parsed_content', 'created_at', 'updated_at'
         ]
@@ -151,12 +239,24 @@ class MemberSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'username', 'avatar']
 
-class GroupBookSerializer(serializers.ModelSerializer):
+class GroupBookSerializer(CoverSerializer):
     owner = MemberSerializer(read_only=True)
     
     class Meta:
         model = Document
-        fields = ['id', 'name', 'owner']
+        fields = ['id', 'name', 'author', 'cover_url', 'owner']
+
+class ShelfSerializer(serializers.ModelSerializer):
+    books = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Shelf
+        fields = ['id', 'name', 'icon', 'books']
+    
+    def get_books(self, shelf):
+        """Only the ones they can still open: they may have left the group that shared one"""
+        accessible = Document.objects.accessible_to(self.context['request'].user)
+        return [str(pk) for pk in accessible.filter(shelves=shelf).values_list('pk', flat=True)]
 
 class ReadingGroupSerializer(serializers.ModelSerializer):
     owner = MemberSerializer(read_only=True)

@@ -71,6 +71,16 @@ Para entrar al panel de administración (`/admin`), crea tu usuario:
 docker compose -f docker-compose.prod.yml exec backend python manage.py createsuperuser
 ```
 
+### Publicar contenido para todos
+
+En `/admin`:
+
+1. **Aliados**: crea la organización con su logo y su página. «Strahan» ya existe, para lo que publiquen ustedes.
+   En «quiénes publican en su nombre» añade las cuentas que podrán elegir ese aliado al escribir en Comunidad.
+2. **Planes devocionales**: elige el aliado, escribe un texto por día y marca «publicado» cuando esté listo.
+
+Publica solo textos e imágenes que el aliado les haya autorizado a usar.
+
 ## Actualizar a una versión nueva
 
 ```bash

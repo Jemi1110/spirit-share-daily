@@ -5,19 +5,27 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/EmptyState";
 import Layout from "@/components/Layout";
-import { LibraryShelf, UploadButton, type LibraryDocument } from "@/components/LibraryShelf";
+import { BookCover } from "@/components/BookCover";
+import { BookCollection } from "@/components/library/BookCollection";
+import { UploadButton } from "@/components/LibraryShelf";
 import { PageHeader } from "@/components/PageHeader";
 import { colorVar } from "@/components/reader/colors";
 import { Button } from "@/components/ui/button";
 import { getBiblePosition, getPassagePath, getUploadedBibleId, useBibleVersions, useChaptersRead } from "@/hooks/useBible";
 import { HIGHLIGHT_CATEGORIES, useBibleHighlights } from "@/hooks/useBibleHighlights";
+import { useLibrary } from "@/hooks/useLibrary";
 import { useProfile } from "@/hooks/useProfile";
 import { cn } from "@/lib/utils";
 import { documentAPI, getToken } from "@/services/api";
 import { BIBLE_SECTIONS, isCanonChapter } from "@/utils/bibleCanon";
+import { getCurrentBook, getTitle, type LibraryDocument } from "@/utils/library";
 
 const TOTAL_CHAPTERS = BIBLE_SECTIONS.flatMap(section => section.books).reduce((sum, book) => sum + book.chapters, 0);
 const ALLOWED_EXTENSIONS = /\.(pdf|epub|txt|json|xml)$/i;
+
+const cardFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+const cardButton = "inline-flex h-11 items-center gap-2 rounded-full px-5 text-base font-medium";
+const cardArrow = "h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none";
 
 const Library = () => {
   const navigate = useNavigate();
@@ -29,6 +37,7 @@ const Library = () => {
     queryKey: ["documents"],
     queryFn: () => documentAPI.getAll() as Promise<LibraryDocument[]>,
   });
+  const { data: entries } = useLibrary();
   const { chaptersRead } = useChaptersRead();
   const [isUploading, setIsUploading] = useState(false);
 
@@ -36,7 +45,9 @@ const Library = () => {
   if (view === "biblia" || view === "buscar") return <Navigate to="/bible/read" replace />;
   const isHighlights = view === "subrayados";
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["documents"] });
+  const refresh = () => Promise.all(
+    ["documents", "library", "shelves"].map(key => queryClient.invalidateQueries({ queryKey: [key] }))
+  );
 
   const openDocument = (document: LibraryDocument) => {
     if (document.is_bible) navigate(getPassagePath(getUploadedBibleId(document.id), getBiblePosition().chapterId));
@@ -60,7 +71,7 @@ const Library = () => {
     try {
       const document = await documentAPI.upload(formData) as LibraryDocument;
       await refresh();
-      toast.success(`${file.name} está en tu biblioteca`);
+      toast.success(`${getTitle(document)} está en tu biblioteca`);
       if (document.is_bible || ["epub", "pdf"].includes(document.file_type)) openDocument(document);
     } catch {
       toast.error("No se pudo subir el archivo. Inténtalo otra vez.");
@@ -83,7 +94,7 @@ const Library = () => {
   };
 
   const remove = async (document: LibraryDocument) => {
-    if (!window.confirm(`¿Eliminar «${document.name}»? También se borrarán sus notas. No se puede deshacer.`)) return;
+    if (!window.confirm(`¿Eliminar «${getTitle(document)}»? También se borrarán sus notas. No se puede deshacer.`)) return;
     try {
       await documentAPI.delete(document.id);
       await refresh();
@@ -93,6 +104,8 @@ const Library = () => {
     }
   };
 
+  const current = getCurrentBook(documents || [], entries);
+  const currentPercent = (current && entries?.get(current.id)?.percentage) || 0;
   const position = getBiblePosition();
   const read = chaptersRead.filter(isCanonChapter).length;
   const percent = Math.round((read / TOTAL_CHAPTERS) * 100);
@@ -106,27 +119,50 @@ const Library = () => {
           action={<UploadButton isUploading={isUploading} onUpload={upload} />}
         />
 
-        <Link
-          to={getPassagePath(position.bibleId, position.chapterId)}
-          className="surface-ink group flex flex-col gap-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:flex-row sm:items-end sm:justify-between sm:p-8"
-        >
-          <span>
-            <span className="block text-sm text-paper/70">La Biblia</span>
-            <span className="mt-1 block font-serif text-5xl leading-none sm:text-6xl">{position.reference || "Génesis 1"}</span>
-            {getToken() && (
-              <span className="mt-4 flex items-center gap-3 text-sm text-paper/70">
-                <span aria-hidden className="h-1.5 w-32 overflow-hidden rounded-full bg-paper/15">
-                  <span className="block h-full rounded-full bg-brand" style={{ width: `${Math.max(percent, read > 0 ? 2 : 0)}%` }} />
+        <div className={cn("grid gap-4", current && "lg:grid-cols-[1.5fr_1fr]")}>
+          {current && (
+            <Link to={`/collaborative-reader/${current.id}`} className={cn("surface-ink group flex items-center gap-5 sm:gap-8 sm:p-8", cardFocus)}>
+              <BookCover id={current.id} title={getTitle(current)} url={current.cover_url} className="w-24 shrink-0 p-3 pl-5 shadow-xl sm:w-36 [&>span:first-child]:text-sm sm:[&>span:first-child]:text-xl" />
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 text-balance break-words text-xl font-medium tracking-tight sm:text-3xl">{getTitle(current)}</span>
+                {current.author && <span className="mt-1 block truncate text-paper/70">{current.author}</span>}
+                <span className="mt-4 flex items-center gap-3 text-sm text-paper/70">
+                  <span aria-hidden className="h-1.5 max-w-48 flex-1 overflow-hidden rounded-full bg-paper/15">
+                    <span className="block h-full rounded-full bg-brand" style={{ width: `${currentPercent}%` }} />
+                  </span>
+                  {currentPercent}% leído
                 </span>
-                {read === 0 ? "Marca los capítulos que leas para ver tu avance" : `${read} de ${TOTAL_CHAPTERS} capítulos leídos`}
+                <span className={cn(cardButton, "mt-5 bg-brand text-ink")}>Seguir leyendo<ArrowRight className={cardArrow} /></span>
               </span>
+            </Link>
+          )}
+
+          <Link
+            to={getPassagePath(position.bibleId, position.chapterId)}
+            className={cn(
+              "group flex flex-col justify-between gap-6 sm:p-8",
+              current ? "surface" : "surface-ink sm:flex-row sm:items-end",
+              cardFocus
             )}
-          </span>
-          <span className="inline-flex h-11 items-center gap-2 self-start rounded-full bg-brand px-5 font-medium text-ink sm:self-auto">
-            {position.reference ? "Seguir leyendo" : "Empezar a leer"}
-            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none" />
-          </span>
-        </Link>
+          >
+            <span>
+              <span className="block text-sm opacity-70">La Biblia</span>
+              <span className={cn("mt-1 block font-serif leading-none", current ? "text-4xl" : "text-5xl sm:text-6xl")}>{position.reference || "Génesis 1"}</span>
+              {getToken() && (
+                <span className="mt-4 flex items-center gap-3 text-sm opacity-70">
+                  <span aria-hidden className={cn("h-1.5 w-24 shrink-0 overflow-hidden rounded-full", current ? "bg-foreground/15" : "bg-paper/20")}>
+                    <span className={cn("block h-full rounded-full", current ? "bg-foreground" : "bg-brand")} style={{ width: `${Math.max(percent, read > 0 ? 2 : 0)}%` }} />
+                  </span>
+                  {read === 0 ? "Marca los capítulos que leas para ver tu avance" : `${read} de ${TOTAL_CHAPTERS} capítulos leídos`}
+                </span>
+              )}
+            </span>
+            <span className={cn(cardButton, "self-start", current ? "border border-input" : "bg-brand text-ink sm:self-auto")}>
+              {position.reference ? "Seguir leyendo" : "Empezar a leer"}
+              <ArrowRight className={cardArrow} />
+            </span>
+          </Link>
+        </div>
 
         <div role="group" aria-label="Sección" className="flex gap-2">
           {[{ label: "Mis libros", value: false }, { label: "Subrayados de la Biblia", value: true }].map(tab => (
@@ -146,7 +182,7 @@ const Library = () => {
             {isError && <p>No se pudieron cargar tus libros. Revisa tu conexión y recarga la página.</p>}
             {!documents && !isError && <p role="status" className="text-muted-foreground">Cargando tus libros…</p>}
             {documents && (
-              <LibraryShelf documents={documents} currentUserId={profile?.id} onOpen={openDocument} onShare={share} onDelete={remove} />
+              <BookCollection documents={documents} currentUserId={profile?.id} onOpen={openDocument} onShare={share} onDelete={remove} />
             )}
           </>
         )}
