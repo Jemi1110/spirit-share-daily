@@ -825,6 +825,22 @@ class DocumentFileTests(FilesTestCase):
         self.assertEqual(content, b'contenido')
         self.assertIn('no-store', response['Cache-Control'])
 
+    def test_the_reader_can_ask_for_the_text_only(self):
+        original = io.BytesIO()
+        with zipfile.ZipFile(original, 'w') as book:
+            book.writestr('text/one.xhtml', '<p>Hola</p>')
+            book.writestr('images/BIG.JPG', b'x' * 5000)
+        document = self.upload(content=original.getvalue())
+        _, content = self.read(document['file'] + '?content=text')
+        with zipfile.ZipFile(io.BytesIO(content)) as book:
+            self.assertEqual(book.namelist(), ['text/one.xhtml'])
+            self.assertEqual(book.read('text/one.xhtml'), b'<p>Hola</p>')
+        self.assertEqual(self.read(document['file'])[1], original.getvalue())
+        # A book that is too big once open, or a damaged one, is sent as it is
+        with mock.patch('api.epub.MAX_TEXT_BYTES', 5):
+            self.assertEqual(self.read(document['file'] + '?content=text')[1], original.getvalue())
+        self.assertEqual(self.read(self.upload()['file'] + '?content=text')[1], b'contenido')
+
     def test_links_expire_and_cannot_be_made_up(self):
         document = self.upload()
         other = self.upload('otro.epub')

@@ -106,7 +106,7 @@ export const IndexPanel = ({ chapters, currentChapter, isComplete, percent, high
                     isRead ? 'bg-primary text-primary-foreground' : isCurrent ? 'ring-2 ring-primary' : 'ring-1 ring-border text-muted-foreground'
                   )}
                 >
-                  {isRead ? <Check className="h-3.5 w-3.5" /> : chapter.order}
+                  {isRead ? <Check className="h-3.5 w-3.5" /> : chapter.number}
                 </span>
                 <span className={cn('min-w-0 flex-1', isCurrent && 'font-semibold', isRead && 'text-muted-foreground')}>
                   {getChapterTitle(chapter)}

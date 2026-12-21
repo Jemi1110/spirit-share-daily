@@ -8,7 +8,10 @@ export interface SimpleChapter {
   id: string;
   title: string;
   content: string;
+  /** Its place in the table of contents. Notes and progress are saved with it, so it never changes */
   order: number;
+  /** The number the reader sees */
+  number: number;
   wordCount: number;
 }
 
@@ -17,96 +20,65 @@ export interface SimpleEpubBook {
   author: string;
   chapters: SimpleChapter[];
   totalChapters: number;
+  /** Entries of the table of contents that lead to another part of the same chapter, by their order */
+  sameChapter: Record<number, number>;
 }
 
-export interface EpubLoadingProgress {
-  phase: 'initializing' | 'metadata' | 'structure' | 'first-chapter' | 'background-loading' | 'complete';
-  progress: number; // 0-100
-  message: string;
-  chaptersLoaded: number;
-  totalChapters: number;
-}
+/** Often enough to see the book grow, without drawing the page again for each chapter */
+const PROGRESS_INTERVAL_MS = 400;
+
+/** One chapter per file: many books list several sections of the same file, and it would be repeated for each */
+const groupByFile = (entries: any[]) => {
+  const orders = new Map<string, number>();
+  const sameChapter: Record<number, number> = {};
+  const files = entries.filter(({ href, order }) => {
+    const file = href.split('#')[0];
+    if (orders.has(file)) {
+      sameChapter[order] = orders.get(file)!;
+      return false;
+    }
+    orders.set(file, order);
+    return true;
+  });
+  return { files, sameChapter };
+};
 
 export class SimpleEpubReader {
-  private progressCallback?: (progress: EpubLoadingProgress) => void;
-  
+  /** Resolves with the first chapter. The rest is added to the same book in the background. */
   async loadEpub(
-    file: File, 
-    onProgress?: (progress: EpubLoadingProgress) => void
+    file: Blob,
+    onProgress: (book: SimpleEpubBook, isComplete: boolean) => void,
+    signal: AbortSignal
   ): Promise<SimpleEpubBook> {
-    this.progressCallback = onProgress;
-    
     try {
-      // Phase 1: Initialize
-      this.reportProgress('initializing', 5, 'Inicializando archivo EPUB...', 0, 0);
-      
-      // Load EPUB as ZIP
       const zip = await JSZip.loadAsync(file);
-      
-      // Phase 2: Parse metadata quickly
-      this.reportProgress('metadata', 15, 'Extrayendo información del libro...', 0, 0);
-      
       const opfPath = await this.findOpfFile(zip);
       const metadata = await this.parseMetadata(zip, opfPath);
-      
-      // Phase 3: Get chapter structure (fast)
-      this.reportProgress('structure', 25, 'Analizando estructura de capítulos...', 0, 0);
-      
-      const chapterStructure = await this.getChapterStructure(zip, opfPath);
-      
-      // Phase 4: Load first chapter immediately (Glose-style)
-      this.reportProgress('first-chapter', 40, 'Cargando primer capítulo...', 0, chapterStructure.length);
-      
+      let { files, sameChapter } = groupByFile(await this.getChapterStructure(zip, opfPath));
+
       let firstChapter: SimpleChapter;
       try {
-        firstChapter = await this.extractSingleChapter(zip, opfPath, chapterStructure[0], 0);
+        firstChapter = await this.extractSingleChapter(zip, opfPath, files[0], 0);
       } catch (error) {
         console.error('SimpleEpubReader: Failed to load first chapter, trying fallback:', error);
-        
-        // If CONTENTS-based loading fails, fall back to spine-based loading
-        const fallbackStructure = await this.getSpineBasedStructure(zip, opfPath);
-        
-        if (fallbackStructure.length === 0) {
-          throw new Error('No chapters found in EPUB');
-        }
-        
-        firstChapter = await this.extractSingleChapter(zip, opfPath, fallbackStructure[0], 0);
-        // Update chapter structure to use fallback
-        chapterStructure.length = 0;
-        chapterStructure.push(...fallbackStructure);
+        // If the table of contents doesn't work, use the order of the files
+        ({ files, sameChapter } = groupByFile(await this.getSpineBasedStructure(zip, opfPath)));
+        if (files.length === 0) throw new Error('No chapters found in EPUB');
+        firstChapter = await this.extractSingleChapter(zip, opfPath, files[0], 0);
       }
-      
-      // Create initial book with just first chapter
-      const initialBook: SimpleEpubBook = {
+
+      const book: SimpleEpubBook = {
         title: metadata.title,
         author: metadata.author,
         chapters: [firstChapter],
-        totalChapters: chapterStructure.length
+        totalChapters: files.length,
+        sameChapter,
       };
-      
-      // Phase 5: Start background loading of remaining chapters
-      this.reportProgress('background-loading', 50, 'Cargando capítulos adicionales...', 1, chapterStructure.length);
-      
-      // Load remaining chapters in background (non-blocking)
-      this.loadRemainingChaptersInBackground(zip, opfPath, chapterStructure, initialBook);
-      
-      return initialBook;
-      
+      this.loadRemainingChapters(zip, opfPath, files, book, onProgress, signal);
+      return book;
     } catch (error) {
       console.error('SimpleEpubReader: Error loading EPUB:', error);
       throw new Error(`Failed to load EPUB: ${error.message}`);
-    }
-  }
-
-  private reportProgress(phase: EpubLoadingProgress['phase'], progress: number, message: string, loaded: number, total: number) {
-    if (this.progressCallback) {
-      this.progressCallback({
-        phase,
-        progress,
-        message,
-        chaptersLoaded: loaded,
-        totalChapters: total
-      });
     }
   }
 
@@ -114,9 +86,7 @@ export class SimpleEpubReader {
     
     try {
       // Use contentsParser to get real chapters from CONTENTS section
-      const contentsResult = await contentsParser.parseContentsFromFile(
-        new File([await zip.generateAsync({ type: 'blob' })], 'temp.epub')
-      );
+      const contentsResult = await contentsParser.parseContentsFromZip(zip);
       
       
       if (contentsResult.chapters.length > 0) {
@@ -266,48 +236,37 @@ export class SimpleEpubReader {
       title,
       content,
       order: chapterInfo.order,
+      number: index + 1,
       wordCount
     };
   }
 
-  private async loadRemainingChaptersInBackground(
-    zip: JSZip, 
-    opfPath: string, 
-    chapterStructure: any[], 
-    book: SimpleEpubBook
+  private async loadRemainingChapters(
+    zip: JSZip,
+    opfPath: string,
+    files: any[],
+    book: SimpleEpubBook,
+    onProgress: (book: SimpleEpubBook, isComplete: boolean) => void,
+    signal: AbortSignal
   ): Promise<void> {
-    // Load chapters in background without blocking UI
-    setTimeout(async () => {
-      
-      for (let i = 1; i < chapterStructure.length; i++) {
-        try {
-          const chapter = await this.extractSingleChapter(zip, opfPath, chapterStructure[i], i);
-          
-          // Add chapter to book
-          book.chapters.push(chapter);
-          
-          // Report progress
-          const progress = 50 + ((i / (chapterStructure.length - 1)) * 50);
-          this.reportProgress(
-            'background-loading', 
-            progress, 
-            `Cargando capítulo ${i + 1} de ${chapterStructure.length}...`,
-            i + 1,
-            chapterStructure.length
-          );
-          
-          // Small delay to keep UI responsive
-          await new Promise(resolve => setTimeout(resolve, 50));
-          
-        } catch (error) {
-          console.error(`❌ SimpleEpubReader: Error loading chapter ${i + 1}:`, error);
-          // Continue with other chapters even if one fails
-        }
+    let lastProgress = performance.now();
+    for (let i = 1; i < files.length; i++) {
+      // Let the page answer to the reader between chapters
+      await new Promise(resolve => setTimeout(resolve));
+      if (signal.aborted) return;
+      try {
+        book.chapters.push(await this.extractSingleChapter(zip, opfPath, files[i], i));
+      } catch (error) {
+        // Continue with other chapters even if one fails
+        console.error(`SimpleEpubReader: Error loading chapter ${i + 1}:`, error);
       }
-      
-      // Complete
-      this.reportProgress('complete', 100, 'EPUB cargado completamente', book.chapters.length, chapterStructure.length);
-    }, 100); // Small delay to let initial UI render
+      if (performance.now() - lastProgress > PROGRESS_INTERVAL_MS && !signal.aborted) {
+        onProgress(book, false);
+        lastProgress = performance.now();
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve));
+    if (!signal.aborted) onProgress(book, true);
   }
 
   private async findOpfFile(zip: JSZip): Promise<string> {
@@ -342,78 +301,6 @@ export class SimpleEpubReader {
     const author = doc.querySelector('creator')?.textContent?.trim() || 'Unknown Author';
 
     return { title, author };
-  }
-
-  private async extractAllChapters(zip: JSZip, opfPath: string): Promise<SimpleChapter[]> {
-    const opfFile = zip.file(opfPath);
-    if (!opfFile) throw new Error('OPF file not found');
-
-    const opfContent = await opfFile.async('text');
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(opfContent, 'text/xml');
-    
-    const basePath = opfPath.substring(0, opfPath.lastIndexOf('/') + 1);
-    
-    // Get spine items (reading order)
-    const spineItems = Array.from(doc.querySelectorAll('spine itemref'));
-    const chapters: SimpleChapter[] = [];
-    
-    
-    for (let i = 0; i < spineItems.length; i++) {
-      const itemref = spineItems[i];
-      const idref = itemref.getAttribute('idref');
-      
-      if (!idref) continue;
-
-      // Find manifest item
-      const manifestItem = doc.querySelector(`manifest item[id="${idref}"]`);
-      if (!manifestItem) continue;
-
-      const href = manifestItem.getAttribute('href');
-      if (!href) continue;
-
-      try {
-        const chapterPath = basePath + href;
-        const chapterFile = zip.file(chapterPath);
-        
-        if (!chapterFile) {
-          console.warn(`SimpleEpubReader: Chapter file not found: ${chapterPath}`);
-          continue;
-        }
-
-        const chapterHtml = await chapterFile.async('text');
-        const chapterDoc = parser.parseFromString(chapterHtml, 'text/html');
-        
-        // Extract title and content
-        const extractedTitle = this.extractChapterTitle(chapterDoc, i + 1);
-        const title = extractedTitle !== `Chapter ${i + 1}` ? extractedTitle : `Chapter ${chapters.length + 1}`;
-        
-        
-        // Extract clean text content
-        const content = this.extractChapterContent(chapterDoc);
-        
-        // Skip if no meaningful content
-        if (content.length < 50) {
-          continue;
-        }
-        
-        const wordCount = content.split(/\s+/).length;
-        
-        chapters.push({
-          id: idref,
-          title,
-          content,
-          order: chapters.length + 1, // Use actual chapter count, not spine index
-          wordCount
-        });
-        
-        
-      } catch (error) {
-        console.error(`SimpleEpubReader: Error processing chapter ${i + 1}:`, error);
-      }
-    }
-    
-    return chapters;
   }
 
   private extractChapterTitle(doc: Document, fallbackNumber: number): string {

@@ -9,7 +9,7 @@ const ALLOWED_TAGS = new Set([
 const ALLOWED_ATTRIBUTES = new Set(['alt', 'colspan', 'dir', 'lang', 'rowspan', 'src']);
 const IMAGE_SOURCE = /^(https?:|data:image\/(png|jpeg|gif|webp);)/i;
 
-export const sanitizeBookHtml = (html: string): string => {
+export const sanitizeBookHtml = (html: string) => {
   const { body } = new DOMParser().parseFromString(html, 'text/html');
 
   body.querySelectorAll('*').forEach(element => {
@@ -24,5 +24,5 @@ export const sanitizeBookHtml = (html: string): string => {
     if (element.localName === 'img' && !IMAGE_SOURCE.test(element.getAttribute('src') || '')) element.remove();
   });
 
-  return body.innerHTML;
+  return { html: body.innerHTML, text: body.textContent || '' };
 };

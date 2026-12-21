@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
+from .epub import get_text_only
 from .models import BibleHighlightComment, BookHighlightComment, Document
 
 MAX_AGE_SECONDS = 60 * 60
@@ -47,11 +48,20 @@ def document_file(request, signature):
     except (FileNotFoundError, ValueError):
         raise Http404
     
+    filename = document.file.name.split('/')[-1]
+    if document.file_type == 'epub' and request.GET.get('content') == 'text':
+        text_only = get_text_only(file)
+        if text_only:
+            file.close()
+            file = text_only
+        else:
+            file.seek(0)
+    
     # Anything else is downloaded: people upload these files, and the browser shouldn't run them here
     response = FileResponse(
         file,
         as_attachment=document.file_type != 'pdf',
-        filename=document.file.name.split('/')[-1],
+        filename=filename,
         content_type=CONTENT_TYPES.get(document.file_type, 'application/octet-stream'),
     )
     response['Cache-Control'] = 'private, no-store'

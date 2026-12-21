@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ApiError, documentAPI } from '@/services/api';
+import { getSavedBook, saveBook } from '@/services/savedBooks';
 import { simpleEpubReader, type SimpleChapter, type SimpleEpubBook } from '@/services/simpleEpubReader';
 
 interface Person {
@@ -13,6 +14,7 @@ export interface BookDocument {
   cover_url: string | null;
   file: string;
   file_type: string;
+  updated_at: string;
   owner: Person;
   collaborators: Person[];
 }
@@ -25,18 +27,21 @@ interface BookState {
   chapters: SimpleChapter[];
   totalChapters: number;
   isComplete: boolean;
+  /** Entries of the table of contents that lead to another part of the same chapter */
+  sameChapter: Record<number, number>;
 }
 
-const initialState: BookState = { status: 'loading', chapters: [], totalChapters: 0, isComplete: false };
+const initialState: BookState = { status: 'loading', chapters: [], totalChapters: 0, isComplete: false, sameChapter: {} };
 
 /** Loads a document and reads its EPUB, chapter by chapter */
 export const useBook = (documentId: string | undefined): BookState => {
   const [state, setState] = useState<BookState>(initialState);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const update = (changes: Partial<BookState>) => {
-      if (!cancelled) setState(current => ({ ...current, ...changes }));
+      if (!signal.aborted) setState(current => ({ ...current, ...changes }));
     };
 
     const load = async () => {
@@ -45,29 +50,33 @@ export const useBook = (documentId: string | undefined): BookState => {
 
       try {
         const document = await documentAPI.getById(documentId) as BookDocument;
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (document.file_type !== 'epub') return update({ status: 'unsupported', document });
 
-        const response = await fetch(document.file);
-        if (!response.ok) throw new Error(`Could not download the book: ${response.status}`);
-        const file = new File([await response.blob()], document.name, { type: 'application/epub+zip' });
-
-        let book: SimpleEpubBook | undefined = undefined;
-        book = await simpleEpubReader.loadEpub(file, progress => {
-          // The reader keeps adding chapters to the same book object
-          if (!book) return;
-          update({ chapters: [...book.chapters], isComplete: progress.phase === 'complete' });
-        });
-
-        update({
+        const show = (book: SimpleEpubBook, isComplete: boolean) => update({
           status: 'ready',
           document,
           author: book.author === 'Unknown Author' ? undefined : book.author,
           chapters: [...book.chapters],
           totalChapters: book.totalChapters,
-          isComplete: book.totalChapters === 1,
+          sameChapter: book.sameChapter,
+          isComplete,
         });
+
+        const saved = await getSavedBook(document.id, document.updated_at);
+        if (saved) return show(saved, true);
+
+        // The reader has no use for the pictures and the fonts of the book
+        const response = await fetch(`${document.file}?content=text`, { signal });
+        if (!response.ok) throw new Error(`Could not download the book: ${response.status}`);
+        const book = await simpleEpubReader.loadEpub(await response.blob(), (book, isComplete) => {
+          show(book, isComplete);
+          // With a chapter missing, it's better to try again the next time
+          if (isComplete && book.chapters.length === book.totalChapters) saveBook(document.id, document.updated_at, book);
+        }, signal);
+        show(book, false);
       } catch (error) {
+        if (signal.aborted) return;
         console.error('Error loading the book:', error);
         update({ status: error instanceof ApiError && error.status === 404 ? 'not-found' : 'error' });
       }
@@ -75,7 +84,7 @@ export const useBook = (documentId: string | undefined): BookState => {
 
     load();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [documentId]);
 

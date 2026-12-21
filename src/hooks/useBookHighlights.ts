@@ -65,8 +65,11 @@ interface ApiHighlight {
   comments: ApiComment[];
 }
 
+// Always the same list, so nothing is drawn again while there are none
+const noHighlights: Highlight[] = [];
+
 // How often we check for notes written by other readers
-const REFRESH_INTERVAL_MS = 10_000;
+const REFRESH_INTERVAL_MS = 30_000;
 
 // Emoji reactions are stored as comments whose text is a single emoji
 const SINGLE_EMOJI = /^\p{Extended_Pictographic}\uFE0F?$/u;
@@ -127,7 +130,7 @@ const showSaveError = (error: Error, message: string) => {
 export const useBookHighlights = (documentId: string | undefined, documentTitle: string | undefined) => {
   const queryClient = useQueryClient();
 
-  const { data: highlights = [] } = useQuery({
+  const { data: highlights = noHighlights } = useQuery({
     queryKey: ['reader-highlights', documentId],
     queryFn: async () => (await bookHighlightAPI.getByDocument(documentId!) as ApiHighlight[]).map(toHighlight),
     enabled: !!documentId,

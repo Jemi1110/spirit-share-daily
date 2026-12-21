@@ -20,7 +20,11 @@ export const useHighlightPositions = (
         const id = mark.dataset.highlightId!;
         if (!(id in next)) next[id] = mark.getBoundingClientRect().top - bookTop;
       });
-      setPositions(next);
+      setPositions(current => {
+        const ids = Object.keys(next);
+        const isSame = ids.length === Object.keys(current).length && ids.every(id => current[id] === next[id]);
+        return isSame ? current : next;
+      });
     };
 
     measure();

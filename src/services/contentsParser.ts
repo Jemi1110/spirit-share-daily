@@ -33,9 +33,11 @@ export class ContentsParser {
    * Parse EPUB file and extract chapters from CONTENTS section
    */
   async parseContentsFromFile(file: File): Promise<ContentsParseResult> {
+    return this.parseContentsFromZip(await JSZip.loadAsync(file));
+  }
+
+  async parseContentsFromZip(zip: JSZip): Promise<ContentsParseResult> {
     try {
-      
-      const zip = await JSZip.loadAsync(file);
       const opfPath = await this.findOpfFile(zip);
       
       // Try multiple methods to find chapters

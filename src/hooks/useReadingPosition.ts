@@ -4,6 +4,9 @@ import type { SimpleChapter } from '@/services/simpleEpubReader';
 
 const SAVE_INTERVAL_MS = 10_000;
 
+// Measuring the page on every frame of a scroll wears out the battery of a phone
+const READ_INTERVAL_MS = 150;
+
 // Distance from the top of the window to the line considered "being read"
 const READING_LINE = 120;
 
@@ -21,12 +24,17 @@ const getChapterElement = (chapter: number) => document.querySelector<HTMLElemen
 
 const readPosition = (): Position | null => {
   const elements = document.querySelectorAll<HTMLElement>('[data-chapter]');
-  let current: HTMLElement | undefined;
-  for (const element of elements) {
-    if (current && element.getBoundingClientRect().top > READING_LINE) break;
-    current = element;
+  if (elements.length === 0) return null;
+
+  // The last chapter that starts above the reading line, without measuring all of them
+  let first = 0;
+  let last = elements.length - 1;
+  while (first < last) {
+    const middle = Math.ceil((first + last) / 2);
+    if (elements[middle].getBoundingClientRect().top > READING_LINE) last = middle - 1;
+    else first = middle;
   }
-  if (!current) return null;
+  const current = elements[first];
 
   // The last lines never reach the reading line
   const isAtTheEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
@@ -42,23 +50,27 @@ const readPosition = (): Position | null => {
 const scrollToPosition = ({ chapter, fraction }: Position) => {
   const element = getChapterElement(chapter);
   if (!element) return;
+  // Its real size, not the one estimated for chapters that aren't on the screen
+  element.style.contentVisibility = 'visible';
   const { top, height } = element.getBoundingClientRect();
   window.scrollTo({ top: window.scrollY + top + height * fraction - READING_LINE });
 };
 
 const getBookPercent = (position: Position, chapters: SimpleChapter[]) => {
-  const countWords = (list: SimpleChapter[]) => list.reduce((sum, chapter) => sum + (chapter.wordCount || 0), 0);
-  const total = countWords(chapters);
-  if (!total) return 0;
-  const before = countWords(chapters.filter(chapter => chapter.order < position.chapter));
-  const current = chapters.find(chapter => chapter.order === position.chapter)?.wordCount || 0;
-  return Math.round(((before + current * position.fraction) / total) * 100);
+  let total = 0;
+  let read = 0;
+  chapters.forEach(({ order, wordCount }) => {
+    total += wordCount;
+    if (order < position.chapter) read += wordCount;
+    else if (order === position.chapter) read += wordCount * position.fraction;
+  });
+  return total ? Math.round((read / total) * 100) : 0;
 };
 
 interface Options {
   documentId: string | undefined;
   chapters: SimpleChapter[];
-  totalChapters: number;
+  sameChapter: Record<number, number>;
   isComplete: boolean;
   /** Anything that changes the size of the text. The reader stays at the same place. */
   layoutKey: string;
@@ -67,48 +79,56 @@ interface Options {
 }
 
 /** Tracks the place in the book, saves it, and goes back to it the next time */
-export const useReadingPosition = ({ documentId, chapters, totalChapters, isComplete, layoutKey, isVisiting }: Options) => {
+export const useReadingPosition = ({ documentId, chapters, sameChapter, isComplete, layoutKey, isVisiting }: Options) => {
   const positionRef = useRef<Position>({ chapter: 1, fraction: 0 });
-  const [position, setPosition] = useState(positionRef.current);
+  // Only what the page shows: the exact place stays in the ref, so scrolling doesn't draw the reader again
+  const [shown, setShown] = useState({ chapter: 1, percent: 0 });
   const [saved, setSaved] = useState<Position | null | undefined>(undefined); // undefined: still loading
   const [isRestored, setIsRestored] = useState(false);
   const [isReading, setIsReading] = useState(!isVisiting);
   const bookRef = useRef({ chapters, isComplete });
   bookRef.current = { chapters, isComplete };
 
+  const setPosition = useCallback((next: Position) => {
+    positionRef.current = next;
+    const percent = getBookPercent(next, bookRef.current.chapters);
+    setShown(current => (
+      current.chapter === next.chapter && current.percent === percent ? current : { chapter: next.chapter, percent }
+    ));
+  }, []);
+
   // Scroll events wait until the tab is visible. Without noting the place here, a book
   // opened in a background tab would save its first page over the reader's place.
   const moveTo = useCallback((next: Position) => {
     scrollToPosition(next);
-    positionRef.current = next;
     setPosition(next);
-  }, []);
+  }, [setPosition]);
+
+  // The same place is another percentage of the book when more chapters load
+  useEffect(() => setPosition(positionRef.current), [chapters, setPosition]);
 
   useEffect(() => {
-    let frame = 0;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     const handleScroll = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
+      timeout ??= setTimeout(() => {
+        timeout = undefined;
         const next = readPosition();
-        if (!next) return;
-        positionRef.current = next;
-        setPosition(next);
-      });
+        if (next) setPosition(next);
+      }, READ_INTERVAL_MS);
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
-      cancelAnimationFrame(frame);
+      clearTimeout(timeout);
       window.removeEventListener('scroll', handleScroll);
     };
-  }, []);
+  }, [setPosition]);
 
   useEffect(() => {
     if (!documentId) return;
     let cancelled = false;
     setSaved(undefined);
     setIsRestored(false);
-    positionRef.current = { chapter: 1, fraction: 0 };
-    setPosition(positionRef.current);
+    setPosition({ chapter: 1, fraction: 0 });
 
     readingProgressService.loadProgress(documentId, '').then(progress => {
       if (cancelled) return;
@@ -120,19 +140,21 @@ export const useReadingPosition = ({ documentId, chapters, totalChapters, isComp
     return () => {
       cancelled = true;
     };
-  }, [documentId]);
+  }, [documentId, setPosition]);
 
   // Go back to the saved place as soon as its chapter is on the page
   useEffect(() => {
     if (!isReading || isRestored || saved === undefined || chapters.length === 0) return;
-    const isLoaded = saved && chapters.some(chapter => chapter.order === saved.chapter);
+    const place = saved && { ...saved, chapter: sameChapter[saved.chapter] ?? saved.chapter };
+    const isLoaded = place && chapters.some(chapter => chapter.order === place.chapter);
     if (saved && !isLoaded && !isComplete) return;
 
     const hasStartedReading = window.scrollY > READING_LINE;
-    if (isLoaded && !hasStartedReading) moveTo(saved);
+    if (isLoaded && !hasStartedReading) moveTo(place);
     setIsRestored(true);
-  }, [chapters, isComplete, isReading, isRestored, moveTo, saved]);
+  }, [chapters, isComplete, isReading, isRestored, moveTo, sameChapter, saved]);
 
+  const lastChapter = chapters[chapters.length - 1]?.order ?? 1;
   useEffect(() => {
     if (!documentId || !isReading || !isRestored) return;
     let lastSaved = '';
@@ -149,7 +171,7 @@ export const useReadingPosition = ({ documentId, chapters, totalChapters, isComp
         document_id: documentId,
         current_chapter: chapter,
         scroll_position,
-        total_chapters: totalChapters,
+        total_chapters: lastChapter,
         read_percentage,
         reading_time_minutes: readingProgressService.getReadingTime(documentId),
       });
@@ -160,16 +182,23 @@ export const useReadingPosition = ({ documentId, chapters, totalChapters, isComp
       clearInterval(interval);
       save();
     };
-  }, [documentId, isReading, isRestored, totalChapters]);
+  }, [documentId, isReading, isRestored, lastChapter]);
 
   // Changing the font or turning the phone moves the text: stay at the same sentence
   useEffect(() => {
+    let { innerWidth } = window;
     const keepPlace = () => {
       if (window.scrollY > READING_LINE) scrollToPosition(positionRef.current);
     };
+    // On phones the height changes while scrolling, when the browser hides its address bar. The text doesn't move then.
+    const handleResize = () => {
+      if (window.innerWidth === innerWidth) return;
+      ({ innerWidth } = window);
+      keepPlace();
+    };
     keepPlace();
-    window.addEventListener('resize', keepPlace);
-    return () => window.removeEventListener('resize', keepPlace);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
   }, [layoutKey]);
 
   const goToChapter = useCallback((chapter: number) => {
@@ -180,8 +209,8 @@ export const useReadingPosition = ({ documentId, chapters, totalChapters, isComp
   }, [moveTo]);
 
   return {
-    currentChapter: position.chapter,
-    percent: isComplete ? getBookPercent(position, chapters) : undefined,
+    currentChapter: shown.chapter,
+    percent: isComplete ? shown.percent : undefined,
     goToChapter,
   };
 };

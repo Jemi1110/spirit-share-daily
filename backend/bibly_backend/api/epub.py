@@ -18,6 +18,13 @@ MAX_COVER_BYTES = 20 * 1024 * 1024
 MAX_COVER_PIXELS = 40_000_000
 COVER_SIZE = (480, 720)
 COVER_FORMATS = ['JPEG', 'PNG', 'GIF', 'WEBP']
+MAX_TEXT_BYTES = 40 * 1024 * 1024
+
+# The reader of the app only shows text, and these are most of the size of a book
+NOT_TEXT = (
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.ttf', '.otf', '.woff', '.woff2',
+    '.mp3', '.m4a', '.ogg', '.wav', '.mp4', '.m4v', '.webm', '.css', '.js',
+)
 
 CONTAINER = '{urn:oasis:names:tc:opendocument:xmlns:container}'
 OPF = '{http://www.idpf.org/2007/opf}'
@@ -48,6 +55,25 @@ def read_epub(file):
     finally:
         file.seek(0)
     return details
+
+def get_text_only(file):
+    """The same book without pictures, fonts or sound. None if it can't be done, or if there's nothing to remove."""
+    output = io.BytesIO()
+    try:
+        with zipfile.ZipFile(file) as book, zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as copy:
+            entries = [entry for entry in book.infolist() if not entry.is_dir()]
+            texts = [entry for entry in entries if not entry.filename.lower().endswith(NOT_TEXT)]
+            if len(texts) == len(entries):
+                return None
+            left = MAX_TEXT_BYTES
+            for entry in texts:
+                content = read_entry(book, entry, left)
+                left -= len(content)
+                copy.writestr(entry.filename, content)
+    except Exception:  # Damaged files fail in many ways: the reader gets the original
+        return None
+    output.seek(0)
+    return output
 
 def read_entry(book, path, limit):
     with book.open(path) as entry:

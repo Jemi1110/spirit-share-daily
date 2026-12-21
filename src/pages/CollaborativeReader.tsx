@@ -56,7 +56,7 @@ const CollaborativeReader = () => {
   const [isWriting, setIsWriting] = useState(false);
 
   const book = useBook(documentId);
-  const { chapters, totalChapters, isComplete } = book;
+  const { chapters, totalChapters, sameChapter, isComplete } = book;
   const { settings, changeSettings } = useReaderSettings();
   const { data: profile } = useQuery({
     queryKey: ['profile'],
@@ -72,8 +72,14 @@ const CollaborativeReader = () => {
   const { audience, setAudience } = useAudience(documentId, bookGroups);
 
   const {
-    highlights, create, changeColor, changeAudience, remove, addComment, addVoiceNote, editComment, deleteComment, checkLogin,
+    highlights: savedHighlights, create, changeColor, changeAudience, remove, addComment, addVoiceNote, editComment, deleteComment, checkLogin,
   } = useBookHighlights(documentId, book.document?.name);
+  // Notes made when the same text appeared more than once in the book
+  const highlights = useMemo(() => savedHighlights.map(highlight => (
+    highlight.chapterNumber in sameChapter
+      ? { ...highlight, chapterNumber: sameChapter[highlight.chapterNumber] }
+      : highlight
+  )), [savedHighlights, sameChapter]);
   const visibleHighlights = useMemo(() => highlights.filter(highlight => (
     settings.notes === 'all' || (settings.notes === 'mine' && highlight.userId === currentUserId)
   )), [highlights, settings.notes, currentUserId]);
@@ -82,7 +88,7 @@ const CollaborativeReader = () => {
   const { currentChapter, percent, goToChapter } = useReadingPosition({
     documentId,
     chapters,
-    totalChapters,
+    sameChapter,
     isComplete,
     layoutKey: `${settings.font}-${settings.fontSize}-${settings.justify}`,
     isVisiting: !!linkedNoteId,
@@ -250,7 +256,7 @@ const CollaborativeReader = () => {
       <ReaderNav
         openPanel={openPanel}
         onOpenPanel={setOpenPanel}
-        chapter={currentChapter}
+        chapter={chapters.find(({ order }) => order === currentChapter)?.number ?? 1}
         totalChapters={totalChapters}
         percent={percent}
         todayTarget={mainPlan && getTodayTarget(mainPlan)}

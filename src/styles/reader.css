@@ -73,6 +73,23 @@
   hyphens: auto;
 }
 
+/*
+ * Chapters far from the screen are neither laid out nor painted, and take the size their words should need.
+ * Only where the browser keeps the text still when a chapter gets its real size.
+ */
+@supports (overflow-anchor: auto) {
+  .reader-chapter {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto calc(var(--words) * 0.27em);
+  }
+
+  @media (min-width: 1024px) {
+    .reader-chapter {
+      contain-intrinsic-block-size: auto calc(var(--words) * 0.15em);
+    }
+  }
+}
+
 .reader-text p {
   margin-bottom: 1em;
 }
