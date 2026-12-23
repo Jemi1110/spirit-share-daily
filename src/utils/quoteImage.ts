@@ -1,3 +1,5 @@
+import { LOGO_BUBBLE, LOGO_FIRST_HALF, LOGO_FONT, LOGO_SECOND_HALF, LOGO_SIZE, LOGO_STROKE } from '@/utils/logo';
+
 /** A verse or a phrase drawn as an image, to share it on social networks */
 export interface Quote {
   text: string;
@@ -13,6 +15,7 @@ const HEIGHT = 1350;
 const MARGIN = 96;
 const TEXT_TOP = 330;
 const TEXT_BOTTOM = HEIGHT - 300;
+const LOGO_WIDTH = 72;
 const MAX_FONT_SIZE = 84;
 const MIN_FONT_SIZE = 40;
 
@@ -60,6 +63,7 @@ export const drawQuoteImage = async (quote: Quote): Promise<Blob> => {
   await Promise.all([
     document.fonts.load(`64px ${SERIF}`),
     document.fonts.load(`500 32px ${SANS}`),
+    document.fonts.load(`600 50px ${LOGO_FONT}`),
   ]).catch(() => undefined);
 
   const canvas = document.createElement('canvas');
@@ -73,15 +77,26 @@ export const drawQuoteImage = async (quote: Quote): Promise<Blob> => {
   context.fillStyle = ink;
   context.fillRect(0, 0, WIDTH, HEIGHT);
 
+  context.save();
+  context.translate(MARGIN, MARGIN - 16);
+  context.scale(LOGO_WIDTH / LOGO_SIZE, LOGO_WIDTH / LOGO_SIZE);
+  context.fillStyle = brand;
+  context.fill(new Path2D(LOGO_BUBBLE));
+  context.strokeStyle = ink;
+  context.lineWidth = LOGO_STROKE;
+  context.lineCap = 'round';
+  [LOGO_FIRST_HALF, LOGO_SECOND_HALF].forEach(path => context.stroke(new Path2D(path)));
+  context.restore();
+
   context.fillStyle = paper;
-  context.font = `56px ${SERIF}`;
+  context.font = `600 50px ${LOGO_FONT}`;
   context.textBaseline = 'alphabetic';
-  context.fillText('Strahan', MARGIN, MARGIN + 40);
+  context.fillText('Strahan', MARGIN + LOGO_WIDTH + 18, MARGIN + 37);
 
   // An opening quote mark, in the highlighter's colour
   context.fillStyle = brand;
   context.font = `220px ${SERIF}`;
-  context.fillText('“', MARGIN - 12, TEXT_TOP + 10);
+  context.fillText('“', MARGIN - 12, TEXT_TOP + 60);
 
   const { size, lines } = fitText(context, quote.text);
   const lineHeight = size * 1.2;

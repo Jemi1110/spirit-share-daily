@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AmenButton } from '@/components/community/AmenButton';
 import { WritingComments } from '@/components/community/WritingComments';
 import Layout from '@/components/Layout';
+import { PersonLink } from '@/components/PersonLink';
 import { PartnerLogo } from '@/components/series/PartnerLogo';
 import { Button } from '@/components/ui/button';
 import { WritingEditor } from '@/components/WritingEditor';
@@ -56,7 +57,7 @@ export const WritingDetail = ({ kind }: { kind: WritingKind }) => {
               </Link>
             )}
             <p className="mt-5 text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">{writing.user.username}</span>,{' '}
+              <PersonLink person={writing.user} />,{' '}
               {formatDate(writing.created_at)}, {getReadingMinutes(writing.content)} min de lectura
             </p>
             <div className="mt-10 whitespace-pre-wrap break-words text-lg leading-relaxed">{writing.content}</div>

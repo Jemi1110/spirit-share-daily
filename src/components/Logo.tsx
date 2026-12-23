@@ -1,42 +1,32 @@
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { LOGO_BUBBLE, LOGO_FIRST_HALF, LOGO_SECOND_HALF, LOGO_SIZE, LOGO_STROKE } from '@/utils/logo';
 
 interface LogoProps {
   className?: string;
-  /** On an ink surface the square is paper, so it doesn't disappear */
+  /** On an ink surface the bubble is the highlighter's colour, so it doesn't disappear */
   onInk?: boolean;
-  /** The highlighter sweeps under the S */
+  /** The second half of the S writes itself */
   animate?: boolean;
 }
 
-/** The S of Strahan, underlined with the highlighter. Also the app's icon */
+/** The S of Strahan inside a note, written by two hands. Also the app's icon */
 export const LogoMark = ({ className, onInk = false, animate = false }: LogoProps) => (
-  <svg viewBox="0 0 64 64" aria-hidden className={cn('h-9 w-9 shrink-0', className)}>
-    <rect width="64" height="64" rx="16" className={onInk ? 'fill-paper' : 'fill-ink dark:fill-paper'} />
-    <rect
-      x="16"
-      y="40"
-      width="32"
-      height="9"
-      rx="1.5"
-      className={cn(
-        'origin-left fill-brand [transform-box:fill-box] group-hover:animate-highlight-sweep-again motion-reduce:!animate-none',
-        animate && 'animate-highlight-sweep'
-      )}
-    />
-    <text
-      x="32"
-      y="45"
-      textAnchor="middle"
-      className={cn(
-        'font-serif motion-reduce:!animate-none',
-        onInk ? 'fill-ink' : 'fill-paper dark:fill-ink',
-        animate && 'animate-ink-in'
-      )}
-      style={{ fontSize: 46 }}
-    >
-      S
-    </text>
+  <svg viewBox={`0 0 ${LOGO_SIZE} ${LOGO_SIZE}`} aria-hidden className={cn('h-10 w-10 shrink-0', className)}>
+    <path d={LOGO_BUBBLE} className={onInk ? 'fill-brand' : 'fill-ink dark:fill-brand'} />
+    <g fill="none" strokeWidth={LOGO_STROKE} strokeLinecap="round">
+      <path
+        d={LOGO_SECOND_HALF}
+        pathLength={1}
+        strokeDasharray={1}
+        className={cn(
+          'group-hover:animate-logo-write-again motion-reduce:!animate-none',
+          onInk ? 'stroke-ink' : 'stroke-brand dark:stroke-ink',
+          animate && 'animate-logo-write'
+        )}
+      />
+      <path d={LOGO_FIRST_HALF} className={onInk ? 'stroke-ink' : 'stroke-paper dark:stroke-ink'} />
+    </g>
   </svg>
 );
 
@@ -52,7 +42,7 @@ export const Logo = ({ className, onInk }: Omit<LogoProps, 'animate'>) => {
   return (
     <span className={cn('group flex items-center gap-2.5', className)}>
       <LogoMark onInk={onInk} animate={animate} />
-      <span className="font-serif text-3xl leading-none tracking-tight">Strahan</span>
+      <span className="font-logo text-[1.6rem] font-semibold leading-none tracking-[-0.03em]">Strahan</span>
     </span>
   );
 };

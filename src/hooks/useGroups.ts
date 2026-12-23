@@ -5,6 +5,7 @@ import { ApiError, getToken, groupAPI } from '@/services/api';
 export interface Member {
   id: number;
   username: string;
+  avatar?: string | null;
 }
 
 export interface GroupBook {

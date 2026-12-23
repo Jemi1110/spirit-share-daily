@@ -96,7 +96,7 @@ export const Writings = ({ partnerId }: { partnerId?: string }) => {
                 </h2>
                 <p className={cn('mt-3 max-w-prose break-words text-muted-foreground', isFirst ? 'line-clamp-4' : 'line-clamp-3 text-sm')}>{writing.content}</p>
                 <div className="mt-auto flex items-center gap-3 pt-6 text-sm">
-                  {writing.partner ? <PartnerLogo partner={writing.partner} /> : <PersonAvatar name={writing.user.username} />}
+                  {writing.partner ? <PartnerLogo partner={writing.partner} /> : <PersonAvatar name={writing.user.username} url={writing.user.avatar} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{writing.partner?.name || writing.user.username}</span>
                     <span className="block text-xs text-muted-foreground">{formatDate(writing.created_at)}</span>

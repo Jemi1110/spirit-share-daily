@@ -11,7 +11,7 @@ export interface PrayerRequest {
   /** Whether the current user already prayed for it */
   has_prayed: boolean;
   created_at: string;
-  user: { id: number; username: string };
+  user: { id: number; username: string; avatar?: string | null };
 }
 
 const queryKey = ['prayers'];

@@ -18,6 +18,7 @@ import BlogDetail from "./pages/BlogDetail";
 import PartnerDetail from "./pages/PartnerDetail";
 import SeriesDetail from "./pages/SeriesDetail";
 import Profile from "./pages/Profile";
+import PersonProfile from "./pages/PersonProfile";
 import CollaborativeReader from "./pages/CollaborativeReader";
 import Groups from "./pages/Groups";
 import GroupDetail from "./pages/GroupDetail";
@@ -76,6 +77,7 @@ const App = () => (
             <Route path="/bible/read/:bibleId/:chapterId" element={<BibleReader />} />
             <Route path="/stats" element={<RequireLogin><Stats /></RequireLogin>} />
             <Route path="/friends" element={<RequireLogin><Friends /></RequireLogin>} />
+            <Route path="/people/:userId" element={<RequireLogin><PersonProfile /></RequireLogin>} />
             <Route path="/community" element={<Community />} />
             {/* They had a page each before */}
             <Route path="/devotionals" element={<Navigate to="/community" replace />} />

@@ -75,7 +75,7 @@ export const GroupCard = ({ group, activity, plans }: GroupCardProps) => {
       <span className="mt-auto flex items-center gap-3">
         <span aria-hidden className="flex -space-x-2">
           {group.members.slice(0, MAX_FACES).map(member => (
-            <PersonAvatar key={member.id} name={member.username} className="ring-2 ring-card" />
+            <PersonAvatar key={member.id} name={member.username} url={member.avatar} className="ring-2 ring-card" />
           ))}
         </span>
         <span className="text-sm text-muted-foreground">

@@ -1,6 +1,7 @@
 import { ArrowRight, Bell, BellRing, Check } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { PersonLink } from '@/components/PersonLink';
 import { Button } from '@/components/ui/button';
 import { useDevotionalDay } from '@/hooks/useSocial';
 
@@ -56,8 +57,8 @@ export const DevotionalToday = () => {
         <ul aria-label="Tu gente hoy" className="-my-1 max-h-64 divide-y divide-border overflow-y-auto">
           {data.people.map(({ user, done, nudged }) => (
             <li key={user.id} className="flex min-h-12 items-center gap-3 py-1.5">
-              <PersonAvatar name={user.username} />
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{user.username}</span>
+              <PersonAvatar name={user.username} url={user.avatar} />
+              <span className="min-w-0 flex-1 truncate text-sm"><PersonLink person={user} /></span>
               {done ? (
                 <span className="flex items-center gap-1.5 text-sm text-muted-foreground"><Check className="h-4 w-4" />Lo hizo</span>
               ) : nudged ? (

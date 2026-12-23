@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { BarChart3, UserPlus, Home, Library, LogOut, MessagesSquare, Moon, Sun, User, Users, type LucideIcon } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { Logo } from "@/components/Logo";
+import { PersonAvatar } from "@/components/PersonAvatar";
+import { TopBar } from "@/components/TopBar";
 import { Button } from "@/components/ui/button";
 import { NotificationsBell } from "@/components/NotificationsBell";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -26,6 +28,28 @@ const navItems: NavItem[] = [
   { icon: MessagesSquare, label: "Comunidad", path: "/community", paths: ["/devotionals", "/blog"] },
 ];
 
+// Where the stroke under the current section was. Each page has its own bar, so it's kept outside
+let lastStroke: { left: number; width: number } | null = null;
+
+/** The stroke of highlighter under the current section. It slides from the one before */
+const CurrentStroke = () => {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const stroke = ref.current;
+    if (!stroke) return;
+    const { left, width } = stroke.getBoundingClientRect();
+    if (width === 0) return; // Hidden, on a phone
+    if (lastStroke && lastStroke.left !== left && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      stroke.animate(
+        [{ transform: `translateX(${lastStroke.left - left}px) scaleX(${lastStroke.width / width})` }, { transform: "none" }],
+        { duration: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      );
+    }
+    lastStroke = { left, width };
+  }, []);
+  return <span ref={ref} aria-hidden className="absolute inset-x-3 bottom-0 h-1 origin-left bg-brand" />;
+};
+
 /** The sections are on top on a computer and at the bottom, within reach of the thumb, on a phone */
 const Layout = ({ children }: { children: ReactNode }) => {
   const { pathname } = useLocation();
@@ -34,34 +58,34 @@ const Layout = ({ children }: { children: ReactNode }) => {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="z-30 bg-background md:sticky md:top-0">
-        <div className="mx-auto flex h-16 max-w-6xl items-center gap-10 px-4 md:h-20 lg:px-8">
-          <Link to="/feed" aria-label="Strahan, ir al inicio" className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <Logo />
-          </Link>
-          <nav aria-label="Principal" className="hidden items-center gap-2 md:flex">
-            {navItems.map(item => (
-              <Link
-                key={item.path}
-                to={item.path}
-                aria-current={isActive(item) ? "page" : undefined}
-                className="group rounded px-2.5 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className={isActive(item) ? "marker" : "px-[0.14em] text-muted-foreground transition-colors group-hover:text-foreground"}>
-                  {item.label}
-                </span>
-              </Link>
-            ))}
-          </nav>
-          <div className="ml-auto flex items-center gap-1"><NotificationsBell /><AccountMenu /></div>
-        </div>
-      </header>
+      <TopBar>
+        <Link to="/feed" aria-label="Strahan, ir al inicio" className="justify-self-start rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background">
+          <Logo />
+        </Link>
+        <nav aria-label="Principal" className="hidden h-full md:flex">
+          {navItems.map(item => (
+            <Link
+              key={item.path}
+              to={item.path}
+              aria-current={isActive(item) ? "page" : undefined}
+              className={cn(
+                "relative flex h-full items-center px-3 text-[15px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:px-4",
+                isActive(item) ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {item.label}
+              {isActive(item) && <CurrentStroke />}
+            </Link>
+          ))}
+        </nav>
+        <div className="flex items-center gap-1 justify-self-end"><NotificationsBell /><AccountMenu /></div>
+      </TopBar>
 
-      <main className="mx-auto max-w-6xl px-4 pb-32 pt-4 md:pb-20 md:pt-8 lg:px-8">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-6 md:pb-20 md:pt-10 lg:px-8">{children}</main>
 
       <nav
         aria-label="Principal"
-        className="fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-md items-center rounded-[1.75rem] bg-ink p-2 text-paper shadow-xl ring-1 ring-paper/10 md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
       >
         {navItems.map(item => (
           <Link
@@ -69,11 +93,12 @@ const Layout = ({ children }: { children: ReactNode }) => {
             to={item.path}
             aria-current={isActive(item) ? "page" : undefined}
             className={cn(
-              "flex h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-[1.25rem] text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-              isActive(item) ? "bg-brand text-ink" : "text-paper/75"
+              "relative flex h-16 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isActive(item) ? "text-foreground" : "text-muted-foreground"
             )}
           >
-            <item.icon className="h-5 w-5" />
+            {isActive(item) && <span aria-hidden className="absolute inset-x-5 top-0 h-1 bg-brand" />}
+            <item.icon className="h-[22px] w-[22px]" strokeWidth={isActive(item) ? 2.4 : 1.8} />
             {item.label}
           </Link>
         ))}
@@ -95,7 +120,7 @@ const AccountMenu = () => {
         aria-label="Tu cuenta"
         className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-sm font-medium uppercase text-paper ring-offset-2 ring-offset-background transition-shadow hover:ring-2 hover:ring-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:ring-2 data-[state=open]:ring-ring dark:bg-muted"
       >
-        {profile?.username.slice(0, 2)}
+        {profile && <PersonAvatar name={profile.username} url={profile.avatar} className="h-full w-full bg-transparent text-sm text-inherit" />}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={10} className="w-60 rounded-2xl p-2">
         {profile && (

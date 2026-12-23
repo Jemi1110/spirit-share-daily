@@ -817,6 +817,93 @@ class FilesTestCase(PermissionsTestCase):
         return response, b''.join(response.streaming_content)
 
 
+class AvatarTests(FilesTestCase):
+    url = '/api/accounts/avatar/'
+
+    def photo(self, size=(900, 600), image_format='JPEG', **kwargs):
+        output = io.BytesIO()
+        Image.new('RGB', size, 'red').save(output, image_format, **kwargs)
+        return SimpleUploadedFile('foto.jpg', output.getvalue(), content_type='image/jpeg')
+
+    def send(self, photo):
+        return self.as_ana.post(self.url, {'avatar': photo}, format='multipart')
+
+    def test_the_photo_is_drawn_again_without_its_details(self):
+        exif = Image.Exif()
+        exif[0x010E] = 'mi casa'
+        response = self.send(self.photo(exif=exif))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data['avatar'].startswith('http://testserver/media/avatars/'))
+        self.ana.refresh_from_db()
+        with Image.open(self.ana.avatar) as image:
+            self.assertEqual((image.format, image.size, len(image.getexif())), ('JPEG', (512, 512), 0))
+
+    def test_changing_or_removing_it_deletes_the_file(self):
+        storage = User.avatar.field.storage
+        self.send(self.photo())
+        self.ana.refresh_from_db()
+        first = self.ana.avatar.name
+        self.send(self.photo(image_format='PNG'))
+        self.ana.refresh_from_db()
+        second = self.ana.avatar.name
+        self.assertEqual((storage.exists(first), storage.exists(second)), (False, True))
+        self.assertIsNone(self.as_ana.delete(self.url).data['avatar'])
+        self.assertFalse(storage.exists(second))
+
+    def test_only_photos(self):
+        self.assertEqual(self.send(SimpleUploadedFile('foto.jpg', b'<svg/>')).status_code, 400)
+        self.assertEqual(self.as_ana.post(self.url, {}, format='multipart').status_code, 400)
+        self.assertEqual(self.as_anonymous.post(self.url).status_code, 401)
+        with mock.patch('api.avatars.MAX_PIXELS', 100):
+            self.assertEqual(self.send(self.photo()).status_code, 400)
+        # Nor through the rest of the profile, which would keep the file as it is
+        self.as_ana.put('/api/accounts/profile/', {'avatar': self.photo()}, format='multipart')
+        self.ana.refresh_from_db()
+        self.assertFalse(self.ana.avatar)
+
+
+class FriendReadingTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.today = timezone.now().date()
+        self.url = f'/api/accounts/{self.ana.id}/reading/'
+
+    def read(self, client):
+        return client.get(self.url, {'today': self.today})
+
+    def befriend(self):
+        self.as_ana.post('/api/friends/', {'username': 'beto'}, format='json')
+        self.assertEqual(self.read(self.as_beto).status_code, 404)  # Not accepted yet
+        self.as_beto.post('/api/friends/', {'username': 'ana'}, format='json')
+
+    def test_only_friends_see_it(self):
+        group = ReadingGroup.objects.create(name='Grupo', owner=self.ana)
+        group.members.add(self.ana, self.beto)
+        self.assertEqual(self.read(self.as_beto).status_code, 404)
+        self.assertEqual(self.read(self.as_anonymous).status_code, 401)
+        self.befriend()
+        ReadingDay.objects.create(user=self.ana, date=self.today, seconds=600, goal_minutes=10)
+        self.assertEqual(self.read(self.as_beto).data, {'streak': 1, 'books': []})
+
+    def test_books_do_not_give_access_to_them(self):
+        self.befriend()
+        private = self.create_document(cover='covers/a.jpg')
+        shared = self.create_document(cover='covers/b.jpg', is_public=True)
+        unread = self.create_document()
+        letter = Document.objects.create(name='Carta', owner=self.ana, file='a.pdf', file_type='pdf', file_size=1)
+        for document in (private, shared, letter):
+            ReadingProgress.objects.create(user=self.ana, document_id=str(document.pk), read_percentage=40)
+        response = self.read(self.as_beto)
+        books = {book['id']: book for book in response.data['books']}
+        self.assertEqual(set(books), {None, str(shared.pk)})
+        self.assertIsNone(books[None]['cover_url'])
+        self.assertIn('document-covers', books[str(shared.pk)]['cover_url'])
+        self.assertEqual((books[None]['status'], books[None]['percentage']), ('reading', 40))
+        for document in (private, unread, letter):
+            self.assertNotContains(response, str(document.pk))
+        self.assertNotContains(response, 'Carta')
+
+
 class DocumentFileTests(FilesTestCase):
     def test_the_link_gives_the_file_without_revealing_where_it_is(self):
         document = self.upload()

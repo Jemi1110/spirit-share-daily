@@ -6,6 +6,7 @@ export interface Profile {
   username: string;
   email: string;
   bio: string;
+  avatar: string | null;
 }
 
 export const useProfile = () => useQuery({

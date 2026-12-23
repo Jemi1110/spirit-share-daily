@@ -97,7 +97,7 @@ export const useDevotionalDay = () => {
 
 export interface ActivityEvent {
   type: 'devotional_day' | 'chapter' | 'highlight' | 'note' | 'bible_highlight' | 'bible_note' | 'devotional' | 'blog' | 'prayer';
-  user: { id: number; username: string };
+  user: { id: number; username: string; avatar?: string | null };
   created_at: string;
   id?: string;
   chapter_id?: string;

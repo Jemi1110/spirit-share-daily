@@ -18,7 +18,7 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'username', 'email', 'bio', 'avatar', 'followers_count', 'following_count']
-        read_only_fields = ['id']
+        read_only_fields = ['id', 'avatar']  # The photo has its own endpoint, which draws it again
     
     def get_followers_count(self, obj):
         return obj.followers.count()

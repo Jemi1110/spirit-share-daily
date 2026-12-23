@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import { Check, Copy, Minus, Plus } from 'lucide-react';
 import { toast } from 'sonner';
+import { PersonAvatar } from '@/components/PersonAvatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -236,9 +237,7 @@ export const ReadersPanel = ({ document, groups, highlights, currentUserId }: Re
           const count = highlights.filter(highlight => highlight.userId === String(reader.id)).length;
           return (
             <li key={reader.id} className="flex items-center gap-3">
-              <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold uppercase">
-                {reader.username.slice(0, 2)}
-              </span>
+              <PersonAvatar name={reader.username} url={reader.avatar} />
               <span className="min-w-0">
                 <span className="block truncate font-medium">
                   {reader.username}{String(reader.id) === currentUserId && ' (tú)'}

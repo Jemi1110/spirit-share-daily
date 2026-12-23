@@ -3,16 +3,17 @@ import { Check, Search, UserPlus, X } from 'lucide-react';
 import Layout from '@/components/Layout';
 import { PageHeader } from '@/components/PageHeader';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { PersonLink } from '@/components/PersonLink';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { type Friendship, useFriendActions, useFriends, usePeopleSearch } from '@/hooks/useSocial';
+import { type Friendship, type Person, useFriendActions, useFriends, usePeopleSearch } from '@/hooks/useSocial';
 
 const SEARCH_DELAY_MS = 300;
 
-const PersonRow = ({ name, children }: { name: string; children?: ReactNode }) => (
+const PersonRow = ({ person, children }: { person: Person; children?: ReactNode }) => (
   <li className="flex min-h-14 items-center gap-3 py-2">
-    <PersonAvatar name={name} className="h-10 w-10" />
-    <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+    <PersonAvatar name={person.username} url={person.avatar} className="h-10 w-10" />
+    <span className="min-w-0 flex-1 truncate"><PersonLink person={person} /></span>
     {children}
   </li>
 );
@@ -51,7 +52,7 @@ const Friends = () => {
       <div className="mx-auto max-w-2xl space-y-8">
         <PageHeader
           title="Amigos"
-          description="Tus amigos ven si hiciste tu devocional y lo que lees, y pueden recordártelo. Tú también a ellos."
+          description="Tus amigos ven si hiciste tu devocional, tu racha y los libros que lees. También pueden recordarte el devocional, y tú a ellos."
         />
 
         <section className="space-y-3">
@@ -77,7 +78,7 @@ const Friends = () => {
                   {results.map(person => {
                     const [kind, friendship] = relation(person.id) || [];
                     return (
-                      <PersonRow key={person.id} name={person.username}>
+                      <PersonRow key={person.id} person={person}>
                         {kind === 'friend' && <span className="text-sm text-muted-foreground">Ya es tu amigo</span>}
                         {kind === 'sent' && <span className="text-sm text-muted-foreground">Solicitud enviada</span>}
                         {kind === 'received' && (
@@ -101,7 +102,7 @@ const Friends = () => {
         {data && data.received.length > 0 && (
           <Section title="Quieren ser tus amigos">
             {data.received.map(friendship => (
-              <PersonRow key={friendship.id} name={friendship.user.username}>
+              <PersonRow key={friendship.id} person={friendship.user}>
                 <Button size="sm" onClick={() => accept.mutate(friendship.id)}><Check />Aceptar</Button>
                 <Button
                   size="icon"
@@ -123,7 +124,7 @@ const Friends = () => {
               <li className="py-3 text-muted-foreground">Busca a alguien por su nombre de usuario para añadirlo.</li>
             )}
             {data.friends.map(friendship => (
-              <PersonRow key={friendship.id} name={friendship.user.username}>
+              <PersonRow key={friendship.id} person={friendship.user}>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -141,7 +142,7 @@ const Friends = () => {
         {data && data.sent.length > 0 && (
           <Section title="Solicitudes enviadas">
             {data.sent.map(friendship => (
-              <PersonRow key={friendship.id} name={friendship.user.username}>
+              <PersonRow key={friendship.id} person={friendship.user}>
                 <Button size="sm" variant="ghost" onClick={() => remove.mutate(friendship.id)}>Cancelar</Button>
               </PersonRow>
             ))}

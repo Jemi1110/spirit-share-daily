@@ -1,51 +1,25 @@
 import { useId, useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { LogOut, Pencil } from "lucide-react";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
+import { AvatarEditor } from "@/components/AvatarEditor";
 import Layout from "@/components/Layout";
+import { SharedEntries } from "@/components/SharedEntries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useLogout } from "@/hooks/useLogout";
-import { usePrayers } from "@/hooks/usePrayers";
 import { useProfile, type Profile as ProfileData } from "@/hooks/useProfile";
 import { useReadingSummary } from "@/hooks/useReadingTime";
-import { useWritings } from "@/hooks/useWritings";
 import { cn } from "@/lib/utils";
-import { postAPI, userAPI } from "@/services/api";
-import { formatDate, plural } from "@/utils/format";
-
-interface Post {
-  id: string;
-  content: string;
-  created_at: string;
-  user: { id: number };
-}
-
-interface Entry {
-  id: string;
-  title?: string;
-  text: string;
-  date: string;
-  detail?: string;
-  href?: string;
-}
+import { userAPI } from "@/services/api";
 
 const Profile = () => {
   const logout = useLogout();
   const { data: profile, isError, refetch } = useProfile();
   const { data: summary } = useReadingSummary();
-  const { data: devotionals = [] } = useWritings("devotionals");
-  const { data: articles = [] } = useWritings("blog");
-  const { data: prayers = [] } = usePrayers();
-  const { data: posts = [] } = useQuery({
-    queryKey: ["posts"],
-    queryFn: () => postAPI.getAll() as Promise<Post[]>,
-  });
-  const [tabIndex, setTabIndex] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
 
   if (!profile) {
@@ -61,44 +35,12 @@ const Profile = () => {
     );
   }
 
-  const isMine = (item: { user: { id: number } }) => item.user.id === profile.id;
-  const tabs: { label: string; empty: string; entries: Entry[] }[] = [
-    {
-      label: "Devocionales",
-      empty: "Aquí verás los devocionales que escribas.",
-      entries: devotionals.filter(isMine).map(item => ({ ...item, text: item.content, date: item.created_at, href: `/devotionals/${item.id}` })),
-    },
-    {
-      label: "Artículos",
-      empty: "Aquí verás los artículos que publiques en el blog.",
-      entries: articles.filter(isMine).map(item => ({ ...item, text: item.content, date: item.created_at, href: `/blog/${item.id}` })),
-    },
-    {
-      label: "Peticiones",
-      empty: "Aquí verás tus peticiones de oración.",
-      entries: prayers.filter(isMine).map(item => ({
-        ...item,
-        text: item.description,
-        date: item.created_at,
-        detail: plural(item.prayer_count, "persona oró", "personas oraron"),
-      })),
-    },
-    {
-      label: "Publicaciones",
-      empty: "Aquí verás tus publicaciones.",
-      entries: posts.filter(isMine).map(item => ({ id: item.id, text: item.content, date: item.created_at })),
-    },
-  ].filter(tab => tab.label !== "Publicaciones" || tab.entries.length > 0); // Nothing in the app creates them any more
-  const tab = tabs[tabIndex] || tabs[0];
-
   return (
     <Layout>
       <div className="space-y-10">
         <section className="grid gap-4 md:grid-cols-[2fr_1fr]">
           <div className="surface flex flex-col gap-6 sm:flex-row sm:items-center sm:p-8">
-            <span aria-hidden className="flex h-24 w-24 shrink-0 items-center justify-center rounded-full bg-ink text-3xl font-medium uppercase text-brand dark:bg-muted">
-              {profile.username.slice(0, 2)}
-            </span>
+            <AvatarEditor profile={profile} />
             <div className="min-w-0 flex-1">
               <h1 className="break-words text-3xl font-medium tracking-tight">{profile.username}</h1>
               <p className="break-words text-muted-foreground">{profile.email}</p>
@@ -120,38 +62,7 @@ const Profile = () => {
           )}
         </section>
 
-        <section className="space-y-5">
-          <div role="group" aria-label="Lo que has compartido" className="flex flex-wrap gap-2">
-            {tabs.map(({ label, entries }, index) => (
-              <Button
-                key={label}
-                variant={label === tab.label ? "default" : "outline"}
-                size="sm"
-                aria-pressed={label === tab.label}
-                onClick={() => setTabIndex(index)}
-              >
-                {label} {entries.length}
-              </Button>
-            ))}
-          </div>
-
-          {tab.entries.length === 0 && <p className="text-muted-foreground">{tab.empty}</p>}
-          <ul className="grid gap-4 md:grid-cols-2">
-            {tab.entries.map(entry => (
-              <li key={entry.id} className="surface relative flex flex-col">
-                {entry.title && (
-                  <h3 className="break-words text-lg font-medium">
-                    {entry.href
-                      ? <Link to={entry.href} className="after:absolute after:inset-0 after:rounded-3xl hover:underline focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">{entry.title}</Link>
-                      : entry.title}
-                  </h3>
-                )}
-                {entry.text && <p className="mb-5 mt-2 line-clamp-3 break-words text-muted-foreground">{entry.text}</p>}
-                <p className="mt-auto text-sm text-muted-foreground">{[formatDate(entry.date), entry.detail].filter(Boolean).join(", ")}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <SharedEntries userId={profile.id} isOwn />
       </div>
 
       <Dialog open={isEditing} onOpenChange={setIsEditing}>

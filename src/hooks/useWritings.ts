@@ -9,7 +9,7 @@ export interface Writing {
   content: string;
   created_at: string;
   updated_at: string;
-  user: { id: number; username: string };
+  user: { id: number; username: string; avatar?: string | null };
   amen_count: number;
   /** Whether the current user said amen */
   has_amen: boolean;
@@ -50,7 +50,7 @@ export interface WritingComment {
   id: string;
   content: string;
   created_at: string;
-  user: { id: number; username: string };
+  user: { id: number; username: string; avatar?: string | null };
 }
 
 export const useWritingComments = (kind: WritingKind, id: string) => {

@@ -6,6 +6,7 @@ import { simpleEpubReader, type SimpleChapter, type SimpleEpubBook } from '@/ser
 interface Person {
   id: number;
   username: string;
+  avatar?: string | null;
 }
 
 export interface BookDocument {

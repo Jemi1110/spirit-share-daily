@@ -4,6 +4,7 @@ import { es } from 'date-fns/locale';
 import { Check, HandHeart, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { PersonLink } from '@/components/PersonLink';
 import { Button } from '@/components/ui/button';
 import { usePrayerMutations, usePrayers } from '@/hooks/usePrayers';
 import { useProfile } from '@/hooks/useProfile';
@@ -66,9 +67,9 @@ export const Prayers = ({ onAsk }: { onAsk: () => void }) => {
           return (
             <li key={prayer.id} className="py-5 last:pb-0">
               <div className="flex items-center gap-3">
-                <PersonAvatar name={prayer.user.username} />
+                <PersonAvatar name={prayer.user.username} url={prayer.user.avatar} />
                 <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-                  <span className="font-medium text-foreground">{prayer.user.username}</span>,{' '}
+                  <PersonLink person={prayer.user} />,{' '}
                   {formatDistanceToNow(new Date(prayer.created_at), { addSuffix: true, locale: es })}
                 </p>
                 {isMine && (

@@ -8,6 +8,8 @@ import { toast } from 'sonner';
 import { BookCover } from '@/components/BookCover';
 import { BookPlan } from '@/components/BookPlan';
 import Layout from '@/components/Layout';
+import { PersonAvatar } from '@/components/PersonAvatar';
+import { PersonLink } from '@/components/PersonLink';
 import { colorVar } from '@/components/reader/colors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -283,11 +285,9 @@ const Members = ({ group, activity, currentUserId }: SectionProps) => {
           const count = activity?.highlight_counts[member.id] || 0;
           return (
             <li key={member.id} className="flex min-h-9 items-center gap-3">
-              <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold uppercase">
-                {member.username.slice(0, 2)}
-              </span>
+              <PersonAvatar name={member.username} url={member.avatar} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{member.username}{member.id === currentUserId && ' (tú)'}</span>
+                <span className="block truncate font-medium"><PersonLink person={member} />{member.id === currentUserId && ' (tú)'}</span>
                 <span className="block text-xs text-muted-foreground">
                   {member.id === group.owner.id && 'Responsable, '}
                   {count === 0 ? 'sin subrayados' : `${count} ${count === 1 ? 'subrayado' : 'subrayados'}`}

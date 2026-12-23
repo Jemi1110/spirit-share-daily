@@ -31,7 +31,7 @@ export const GroupNotes = ({ groups }: { groups: { group: Group; activity: Group
                 to={`/collaborative-reader/${note.document_id}?grupo=${note.group.id}&nota=${encodeURIComponent(note.id)}`}
                 className="flex gap-3 rounded-2xl p-3 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <PersonAvatar name={note.user_name} className="h-10 w-10" />
+                <PersonAvatar name={note.user_name} url={note.group.members.find(member => member.id === note.user)?.avatar} className="h-10 w-10" />
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm text-muted-foreground">
                     <strong className="font-medium text-foreground">{note.user_name}</strong> en {note.group.name},{' '}

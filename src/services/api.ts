@@ -313,6 +313,15 @@ export const blogAPI = {
 export const userAPI = {
   getProfile: () => apiCall('/accounts/profile/', { method: 'GET' }),
   updateProfile: (data: any) => apiCall('/accounts/profile/', { method: 'PUT', body: JSON.stringify(data) }),
+  setAvatar: (photo: File) => {
+    const form = new FormData();
+    form.append('avatar', photo);
+    return sendForm('/accounts/avatar/', form);
+  },
+  removeAvatar: () => apiCall('/accounts/avatar/', { method: 'DELETE' }),
+  getById: (id: string) => apiCall(`/accounts/${encodeURIComponent(id)}/`, { method: 'GET' }),
+  /** The streak and books of a friend. `today` is the reader's date */
+  getReading: (id: number, today: string) => apiCall(`/accounts/${id}/reading/?today=${today}`, { method: 'GET' }),
   follow: (userId: string) => apiCall(`/accounts/${userId}/follow/`, { method: 'POST' }),
   unfollow: (userId: string) => apiCall(`/accounts/${userId}/unfollow/`, { method: 'POST' }),
 };

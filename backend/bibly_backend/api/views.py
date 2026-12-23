@@ -16,6 +16,8 @@ from django.utils import timezone
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
+from .avatars import draw_avatar, get_avatar_url
+from .document_links import get_cover_link
 from .epub import read_epub
 from .permissions import IsCommentOwnerOrReadOnly, IsOwnerOrReadOnly
 
@@ -100,6 +102,57 @@ class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
                 return Response(serializer.data)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
+    @action(detail=False, methods=['post', 'delete'], serializer_class=UserSerializer)
+    def avatar(self, request):
+        """POST changes the user's photo, DELETE takes it off"""
+        user = request.user
+        photo = None
+        if request.method == 'POST':
+            file = request.FILES.get('avatar')
+            photo = draw_avatar(file) if file else None
+            if not photo:
+                raise serializers.ValidationError({'avatar': 'Not a valid photo.'})
+        previous = user.avatar.name
+        if photo:
+            user.avatar.save(f'{uuid.uuid4().hex}.jpg', photo, save=False)
+        else:
+            user.avatar = None
+        user.save(update_fields=['avatar'])
+        if previous:
+            User.avatar.field.storage.delete(previous)
+        return Response(self.get_serializer(user).data)
+
+    @action(detail=True)
+    def reading(self, request, pk=None):
+        """The streak and the books of a friend. Nobody else can see them"""
+        person = get_object_or_404(Friendship.friends_of(request.user), pk=pk)
+        today = get_today(request.query_params.get('today'))
+        progresses = {progress.document_id: progress for progress in person.reading_progress.all()}
+        statuses = {item.document_id: item for item in person.book_statuses.all()}
+        can_open = set(Document.objects.accessible_to(request.user).values_list('pk', flat=True))
+        books = []
+        # Only books: the other files people upload can be personal
+        for document in Document.objects.accessible_to(person).filter(file_type='epub', is_bible=False):
+            chosen, progress = statuses.get(document.pk), progresses.get(str(document.pk))
+            book_status = BookStatus.resolve(chosen, progress)
+            if book_status not in (BookStatus.READING, BookStatus.FINISHED):
+                continue
+            # Whoever knows the id of a document can open it, and the link to the cover includes it
+            is_shared = document.pk in can_open
+            books.append({
+                'id': str(document.pk) if is_shared else None,
+                'name': document.name,
+                'author': document.author,
+                'cover_url': get_cover_link(document, request) if is_shared and document.cover else None,
+                'status': book_status,
+                'percentage': round(progress.progress_percentage) if progress else 0,
+                'last_at': max(item for item in (
+                    progress and progress.last_read_at, chosen and chosen.updated_at
+                ) if item),
+            })
+        books.sort(key=lambda book: book['last_at'], reverse=True)
+        return Response({'streak': ReadingDay.streak(person, today), 'books': books})
+
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
     def follow(self, request, pk=None):
         user_to_follow = self.get_object()
@@ -272,14 +325,15 @@ class DevotionalDayViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     def summary(self, today):
-        user = self.request.user
+        request = self.request
+        user = request.user
         companions = Friendship.companions_of(user).order_by('username')
         done = set(DevotionalDay.objects.filter(date=today, user__in=[user, *companions]).values_list('user_id', flat=True))
         nudged = set(user.nudges_sent.filter(date=today).values_list('to_user_id', flat=True))
         return Response({
             'done': user.pk in done,
             'people': [
-                {'user': PublicUserSerializer(person).data, 'done': person.pk in done, 'nudged': person.pk in nudged}
+                {'user': PublicUserSerializer(person, context={'request': request}).data, 'done': person.pk in done, 'nudged': person.pk in nudged}
                 for person in companions
             ],
             'nudged_by': list(user.nudges_received.filter(date=today).values_list('from_user__username', flat=True)),
@@ -303,6 +357,9 @@ class DevotionalDayViewSet(viewsets.ViewSet):
         Nudge.objects.get_or_create(from_user=request.user, to_user=other, date=today)
         return self.summary(today)
 
+def describe_person(user, request):
+    return {'id': user.pk, 'username': user.username, 'avatar': get_avatar_url(user, request)}
+
 class ActivityViewSet(viewsets.ViewSet):
     """What friends and the people of the user's groups have been doing lately"""
     permission_classes = [IsAuthenticated]
@@ -314,7 +371,7 @@ class ActivityViewSet(viewsets.ViewSet):
         user = request.user
         people = Friendship.companions_of(user)
         since = timezone.now() - timedelta(days=self.DAYS)
-        person = lambda item: {'id': item.user_id, 'username': item.user.username}
+        person = lambda item: describe_person(item.user, request)
         events = []
 
         for day in DevotionalDay.objects.filter(user__in=people, created_at__gte=since).select_related('user'):
@@ -371,7 +428,7 @@ class NotificationViewSet(viewsets.ViewSet):
     def list(self, request):
         user = request.user
         since = timezone.now() - timedelta(days=self.DAYS)
-        person = lambda item, field='user': {'id': getattr(item, f'{field}_id'), 'username': getattr(item, field).username}
+        person = lambda item, field='user': describe_person(getattr(item, field), request)
         items = []
 
         for friendship in user.friend_requests_received.filter(accepted=False).select_related('from_user'):

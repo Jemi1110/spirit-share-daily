@@ -13,7 +13,7 @@ import { getToken, notificationAPI } from '@/services/api';
 
 interface Notification {
   type: 'friend_request' | 'nudge' | 'note' | 'bible_note' | 'comment';
-  user: { id: number; username: string };
+  user: { id: number; username: string; avatar?: string | null };
   created_at: string;
   id?: string;
   document_id?: string;
@@ -133,7 +133,7 @@ export const NotificationsBell = () => {
                       isNew && 'bg-brand/15'
                     )}
                   >
-                    <PersonAvatar name={item.user.username} />
+                    <PersonAvatar name={item.user.username} url={item.user.avatar} />
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2"><strong className="font-medium">{item.user.username}</strong> {text}</span>
                       <span className="text-xs text-muted-foreground">

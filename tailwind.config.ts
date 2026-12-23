@@ -19,6 +19,8 @@ export default {
         // Only for big numbers: goals, streaks and progress
         // For long reading: the Bible and books
         reading: ["Literata", "Georgia", "serif"],
+        // Only for the name in the logo
+        logo: ["Outfit", "Geist", "sans-serif"],
         dots: ["Doto", "Geist", "monospace"],
       },
       colors: {
@@ -65,8 +67,8 @@ export default {
         sm: "calc(var(--radius) - 4px)",
       },
       keyframes: {
-        "highlight-sweep": { from: { transform: "scaleX(0)" }, to: { transform: "scaleX(1)" } },
-        "highlight-sweep-again": { from: { transform: "scaleX(0)" }, to: { transform: "scaleX(1)" } },
+        "logo-write": { from: { strokeDashoffset: "1" }, to: { strokeDashoffset: "0" } },
+        "logo-write-again": { from: { strokeDashoffset: "1" }, to: { strokeDashoffset: "0" } },
         "ink-in": { from: { opacity: "0", transform: "translateY(4px)" }, to: { opacity: "1", transform: "none" } },
         "accordion-down": {
           from: {
@@ -86,9 +88,9 @@ export default {
         },
       },
       animation: {
-        // The logo's highlighter sweeps under the S. The second name replays it on hover
-        "highlight-sweep": "highlight-sweep 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both",
-        "highlight-sweep-again": "highlight-sweep-again 0.6s cubic-bezier(0.22, 1, 0.36, 1) both",
+        // The second half of the logo's S writes itself. The second name replays it on hover
+        "logo-write": "logo-write 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both",
+        "logo-write-again": "logo-write-again 0.6s cubic-bezier(0.22, 1, 0.36, 1) both",
         "ink-in": "ink-in 0.5s ease-out both",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",

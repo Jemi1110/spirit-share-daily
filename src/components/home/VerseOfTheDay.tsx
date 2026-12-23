@@ -44,7 +44,7 @@ export const VerseOfTheDay = () => {
       <h2 id="verse-of-the-day" className="text-sm font-medium text-muted-foreground">Versículo del día</h2>
       {text ? (
         <blockquote>
-          <p className="text-balance font-serif text-3xl leading-tight sm:text-4xl">{text}</p>
+          <p className="text-balance font-serif text-2xl leading-tight sm:text-3xl">{text}</p>
           <footer className="mt-4">
             <span className="marker font-medium">{verse!.reference}</span>
             {version && <span className="ml-2 text-sm text-muted-foreground">{version}</span>}
@@ -57,13 +57,13 @@ export const VerseOfTheDay = () => {
         </div>
       )}
       <div className="mt-auto flex flex-wrap gap-2">
-        {isCanonChapter(chapterId) && (
-          <Button asChild>
+        {bibleId && isCanonChapter(chapterId) && (
+          <Button variant="outline" asChild>
             <Link to={getPassagePath(bibleId, chapterId, number)}>Leer el capítulo<ArrowRight /></Link>
           </Button>
         )}
         <Button
-          variant="outline"
+          variant="ghost"
           disabled={!text}
           onClick={() => setSharing({ text: text!, reference: verse!.reference, source: version })}
         >

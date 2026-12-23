@@ -1,34 +1,24 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
-import { es } from "date-fns/locale";
-import { ArrowRight, BookOpen, Plus } from "lucide-react";
+import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { BookCover } from "@/components/BookCover";
-import { EmptyState } from "@/components/EmptyState";
 import { ActivityFeed } from "@/components/home/ActivityFeed";
+import { ContinueReading } from "@/components/home/ContinueReading";
 import { DevotionalToday } from "@/components/home/DevotionalToday";
+import { HighlightToRemember } from "@/components/home/HighlightToRemember";
 import { VerseOfTheDay } from "@/components/home/VerseOfTheDay";
 import Layout from "@/components/Layout";
 import { PageHeader } from "@/components/PageHeader";
+import { ReadingPlans, ReadingToday } from "@/components/ReadingToday";
 import { SeriesRow } from "@/components/series/SeriesRow";
-import { ReadingToday } from "@/components/ReadingToday";
-import { colorVar } from "@/components/reader/colors";
 import { Button } from "@/components/ui/button";
-import type { BookDocument } from "@/hooks/useBook";
+import { useLibrary, type LibraryEntry } from "@/hooks/useLibrary";
 import { useProfile } from "@/hooks/useProfile";
-import { bookHighlightAPI, documentAPI, getToken } from "@/services/api";
-import { readingProgressService } from "@/services/readingProgressService";
+import { cn } from "@/lib/utils";
+import { documentAPI, getToken } from "@/services/api";
+import { getCurrentBook, getTitle, sortBooks, type LibraryDocument } from "@/utils/library";
 
-interface RecentHighlight {
-  id: string;
-  user_name: string;
-  document_id: string;
-  highlighted_text: string;
-  color: string;
-  created_at: string;
-}
-
-const MAX_HIGHLIGHTS = 4;
 const MAX_BOOKS = 12;
 
 const getGreeting = () => {
@@ -37,152 +27,107 @@ const getGreeting = () => {
   return hour < 13 ? "Buenos días" : "Buenas tardes";
 };
 
+/** A place in the page. Takes no room when what's inside has nothing to show */
+const Slot = ({ className, children }: { className: string; children: ReactNode }) => (
+  <div className={cn("min-w-0 empty:hidden", className)}>{children}</div>
+);
+
 const Feed = () => {
+  const isLoggedIn = !!getToken();
   const { data: profile } = useProfile();
-  const { data: documents, isError } = useQuery({
+  const { data: documents, isError: hasNoDocuments } = useQuery({
     queryKey: ["documents"],
-    queryFn: () => documentAPI.getAll() as Promise<BookDocument[]>,
+    queryFn: () => documentAPI.getAll() as Promise<LibraryDocument[]>,
   });
-  const { data: highlights = [] } = useQuery({
-    queryKey: ["highlights"],
-    queryFn: () => bookHighlightAPI.getAll() as Promise<RecentHighlight[]>,
-  });
+  const { data: entries, isError: hasNoEntries } = useLibrary();
+  const isError = hasNoDocuments || hasNoEntries;
+  const isLoading = !isError && (!documents || (isLoggedIn && !entries));
 
-  const books = documents?.filter(document => document.file_type === "epub") || [];
-  const progresses = useQueries({
-    queries: books.map(book => ({
-      queryKey: ["book-progress", book.id],
-      queryFn: () => readingProgressService.loadProgress(book.id, ""),
-    })),
-  });
-
-  // The last one read goes first
-  const shelf = books
-    .map((book, index) => {
-      const progress = progresses[index].data;
-      return { ...book, percent: Math.round(progress?.progress_percentage || 0), lastRead: progress?.last_read_at || "" };
-    })
-    .sort((a, b) => b.lastRead.localeCompare(a.lastRead));
-  const current = shelf[0];
-  const others = shelf.slice(1, MAX_BOOKS + 1);
-
-  const latest = [...highlights]
-    .filter(highlight => documents?.some(document => document.id === highlight.document_id))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .slice(0, MAX_HIGHLIGHTS);
+  const current = getCurrentBook(documents || [], entries);
+  const others = sortBooks(documents || [], "recent", entries).filter(book => {
+    const entry = entries?.get(book.id);
+    if (book.file_type !== "epub" || book.is_bible || book.id === current?.id || entry?.status === "finished") return false;
+    // Public books are everybody's: only the ones they've shown interest in
+    return !isLoggedIn || !book.is_public || book.owner.id === profile?.id || !!entry?.status;
+  }).slice(0, MAX_BOOKS);
 
   return (
     <Layout>
-      <div className="space-y-10">
+      <div className="space-y-6 md:space-y-8">
         <PageHeader
-          title={getToken() && profile ? `${getGreeting()}, ${profile.username}` : getGreeting()}
+          title={isLoggedIn && profile ? `${getGreeting()}, ${profile.username}` : getGreeting()}
           description={new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}
-          action={
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" asChild><Link to="/bible/read"><BookOpen />Abrir la Biblia</Link></Button>
-              {current && <Button variant="outline" asChild><Link to="/bible"><Plus />Añadir un libro</Link></Button>}
-            </div>
-          }
         />
-
-        <div className={getToken() ? "grid gap-4 lg:grid-cols-[1.5fr_1fr]" : undefined}>
-          <VerseOfTheDay />
-          <DevotionalToday />
-        </div>
 
         {isError && <p>No se pudo cargar tu biblioteca. Revisa tu conexión y recarga la página.</p>}
 
-        {documents && !current && (
-          <EmptyState
-            title="Empieza con un libro"
-            action={<Button variant="brand" asChild><Link to="/bible"><Plus />Añadir un libro</Link></Button>}
-          >
-            Sube un EPUB para leerlo, subrayarlo y compartirlo con tu grupo.
-          </EmptyState>
-        )}
-
-        <div className="space-y-4">
-          {current && (
-            <section className="surface-ink flex items-center gap-6 sm:gap-8 sm:p-8">
-              <BookCover id={current.id} title={current.name} url={current.cover_url} className="hidden w-32 shrink-0 shadow-xl sm:flex" />
-              <div className="min-w-0 flex-1">
-                <h2 className="line-clamp-2 text-balance text-2xl font-medium tracking-tight lg:text-3xl">{current.name}</h2>
-                <p className="mt-4 flex items-baseline gap-2">
-                  <span className="font-dots text-5xl leading-none text-brand">{current.percent}%</span>
-                  <span className="text-paper/75">leído</span>
-                </p>
-                <div aria-hidden className="mt-4 h-2 overflow-hidden rounded-full bg-paper/15">
-                  <div className="h-full rounded-full bg-brand" style={{ width: `${current.percent}%` }} />
-                </div>
-                <Button variant="brand" size="lg" className="mt-6" asChild>
-                  <Link to={`/collaborative-reader/${current.id}`}>
-                    {current.lastRead ? "Seguir leyendo" : "Empezar a leer"}
-                    <ArrowRight />
-                  </Link>
-                </Button>
-              </div>
-            </section>
-          )}
-          <ReadingToday />
+        {/* On a phone the two columns become one, in the order of the numbers */}
+        <div className={cn("flex flex-col gap-4", isLoggedIn && "lg:grid lg:grid-cols-[1.6fr_1fr] lg:items-start")}>
+          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+            <Slot className="order-1">
+              {isLoading
+                ? <div role="status" aria-label="Cargando tu lectura" className="surface-ink h-72 animate-pulse" />
+                : <ContinueReading book={current} entry={current && entries?.get(current.id)} />}
+            </Slot>
+            <Slot className="order-4"><VerseOfTheDay /></Slot>
+            <Slot className="order-6 mt-6"><SeriesRow title="Sigue tu plan devocional" onlyStarted /></Slot>
+            <Slot className="order-7 mt-6">
+              {(others.length > 0 || current) && <OtherBooks title={isLoggedIn ? "Tus otros libros" : "Libros para empezar"} books={others} entries={entries} />}
+            </Slot>
+            <Slot className="order-9 mt-6"><ActivityFeed /></Slot>
+          </div>
+          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+            <Slot className="order-2"><DevotionalToday /></Slot>
+            <Slot className="order-3"><ReadingToday /></Slot>
+            <Slot className="order-5"><ReadingPlans /></Slot>
+            <Slot className="order-8"><HighlightToRemember /></Slot>
+          </div>
         </div>
-
-        <SeriesRow title="Sigue tu plan devocional" onlyStarted />
-
-        {others.length > 0 && (
-          <section aria-labelledby="books-title" className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <h2 id="books-title" className="text-xl font-medium tracking-tight">Tus otros libros</h2>
-              <Button variant="ghost" size="sm" asChild><Link to="/bible">Ver biblioteca<ArrowRight /></Link></Button>
-            </div>
-            {/* The padding leaves room for the focus ring and the cover that rises */}
-            <ul className="-mx-4 flex gap-4 overflow-x-auto px-4 py-1.5 [scrollbar-width:none]">
-              {others.map(book => (
-                <li key={book.id} className="w-24 shrink-0 sm:w-28">
-                  <Link
-                    to={`/collaborative-reader/${book.id}`}
-                    className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <BookCover id={book.id} title={book.name} url={book.cover_url} className="transition-transform duration-200 group-hover:-translate-y-1 motion-reduce:transform-none [&>span:first-child]:text-sm" />
-                    <p className="mt-2 truncate text-sm font-medium">{book.name}</p>
-                    <p className="text-xs text-muted-foreground">{book.percent === 0 ? "Sin empezar" : `${book.percent}% leído`}</p>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <ActivityFeed />
-
-        {latest.length > 0 && (
-          <section className="space-y-5">
-            <h2 className="text-xl font-medium tracking-tight">Últimos subrayados</h2>
-            <ul className="grid gap-4 md:grid-cols-2">
-              {latest.map(highlight => (
-                <li key={highlight.id}>
-                  <Link
-                    to={`/collaborative-reader/${highlight.document_id}?nota=${encodeURIComponent(highlight.id)}`}
-                    className="surface flex h-full flex-col justify-between gap-5 transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="quote line-clamp-4">
-                      <span className="box-decoration-clone" style={{ backgroundColor: `hsl(${colorVar(highlight.color)} / 0.3)` }}>
-                        {highlight.highlighted_text}
-                      </span>
-                    </span>
-                    <span className="text-sm text-muted-foreground">
-                      <span className="font-medium text-foreground">{highlight.user_name}</span> en{" "}
-                      {documents?.find(document => document.id === highlight.document_id)?.name},{" "}
-                      {formatDistanceToNow(new Date(highlight.created_at), { addSuffix: true, locale: es })}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </div>
     </Layout>
   );
 };
+
+interface OtherBooksProps {
+  title: string;
+  books: LibraryDocument[];
+  entries: Map<string, LibraryEntry> | undefined;
+}
+
+const OtherBooks = ({ title, books, entries }: OtherBooksProps) => (
+  <section aria-labelledby="books-title" className="space-y-4">
+    <div className="flex items-center justify-between gap-4">
+      <h2 id="books-title" className="text-xl font-medium tracking-tight">{title}</h2>
+      <Button variant="ghost" size="sm" asChild><Link to="/bible">Ver biblioteca<ArrowRight /></Link></Button>
+    </div>
+    {/* The padding leaves room for the focus ring and the cover that rises */}
+    <ul className="-mx-4 flex gap-4 overflow-x-auto px-4 py-1.5 [scrollbar-width:none]">
+      {books.map(book => {
+        const percentage = entries?.get(book.id)?.percentage || 0;
+        return (
+          <li key={book.id} className="w-24 shrink-0 sm:w-28">
+            <Link
+              to={`/collaborative-reader/${book.id}`}
+              className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <BookCover id={book.id} title={getTitle(book)} url={book.cover_url} className="transition-transform duration-200 group-hover:-translate-y-1 motion-reduce:transform-none [&>span:first-child]:text-sm" />
+              <p className="mt-2 truncate text-sm font-medium">{getTitle(book)}</p>
+              <p className="text-xs text-muted-foreground">{percentage === 0 ? "Sin empezar" : `${percentage}% leído`}</p>
+            </Link>
+          </li>
+        );
+      })}
+      <li className="w-24 shrink-0 sm:w-28">
+        <Link
+          to="/bible"
+          className="flex aspect-[2/3] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-input p-3 text-center text-sm font-medium text-muted-foreground transition-colors hover:border-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Plus aria-hidden className="h-5 w-5" />
+          Añadir un libro
+        </Link>
+      </li>
+    </ul>
+  </section>
+);
 
 export default Feed;

@@ -4,6 +4,7 @@ import { es } from 'date-fns/locale';
 import { Trash2 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { PersonLink } from '@/components/PersonLink';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useProfile } from '@/hooks/useProfile';
@@ -53,10 +54,10 @@ export const WritingComments = ({ kind, writing }: { kind: WritingKind; writing:
           const isMine = comment.user.id === profile?.id;
           return (
             <li key={comment.id} className="flex gap-3">
-              <PersonAvatar name={comment.user.username} />
+              <PersonAvatar name={comment.user.username} url={comment.user.avatar} />
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-muted-foreground">
-                  <span className="font-medium text-foreground">{comment.user.username}</span>
+                  <PersonLink person={comment.user} />
                   {comment.user.id === writing.user.id && <span className="ml-1.5 rounded-full bg-muted px-2 py-0.5 text-xs">Autor</span>}
                   {', '}{formatDistanceToNow(new Date(comment.created_at), { addSuffix: true, locale: es })}
                 </p>
