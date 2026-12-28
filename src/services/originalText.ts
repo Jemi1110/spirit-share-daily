@@ -1,22 +1,24 @@
 import { translateAPI } from '@/services/api';
 
-// The Bible in its original languages, with Strong's numbers, and their dictionary: https://bolls.life
+// The dictionary of Strong's numbers: https://bolls.life
 const BASE_URL = 'https://bolls.life';
-
-/** Tischendorf's Greek New Testament and the Westminster Leningrad Codex, both with Strong's numbers */
-const GREEK = 'TISCH';
-const HEBREW = 'WLCa';
 
 export interface OriginalWord {
   text: string;
-  /** "G26" for Greek, "H7462" for Hebrew */
-  strongs: string[];
+  /** "G26" for Greek, "H7462" for Hebrew. Empty if the dictionary doesn't have it, as a preposition with its ending */
+  strongs: string;
+  /** Where its translation is in the verse: [start, end] of each piece. Empty if it has none of its own */
+  pieces: [number, number][];
 }
 
 export interface OriginalVerse {
-  language: 'greek' | 'hebrew';
+  /** In the Reina-Valera 1909, the one whose words are linked to the original ones */
+  text: string;
   words: OriginalWord[];
 }
+
+/** The verses of a chapter by their number. See scripts/build_interlinear.py */
+type ApiChapter = Record<string, [text: string, words: [text: string, strongs: string, ends: number[]][]]>;
 
 export interface Definition {
   lexeme: string;
@@ -33,27 +35,19 @@ const get = async <T>(path: string): Promise<T> => {
   return response.json();
 };
 
-/** "λόγος<S>3056</S> καὶ<S>2532</S>" into words and their numbers */
-export const parseStrongs = (text: string, prefix: 'G' | 'H'): OriginalWord[] => {
-  const words: OriginalWord[] = [];
-  const parts = text.split(/<S>(\d+)<\/S>/);
-  for (let index = 0; index < parts.length; index += 2) {
-    const word = parts[index].replace(/<[^>]+>/g, '').trim();
-    const number = parts[index + 1];
-    if (word) words.push({ text: word, strongs: [] });
-    // A number right after another belongs to the same word
-    if (number && words.length > 0) words[words.length - 1].strongs.push(`${prefix}${number}`);
-  }
-  return words;
-};
-
-export const getOriginalVerse = async (bookNumber: number, chapter: number, verse: number, isNewTestament: boolean): Promise<OriginalVerse> => {
-  const translation = isNewTestament ? GREEK : HEBREW;
-  const { text } = await get<{ text: string }>(`/get-verse/${translation}/${bookNumber}/${chapter}/${verse}/`);
-  return {
-    language: isNewTestament ? 'greek' : 'hebrew',
-    words: parseStrongs(text, isNewTestament ? 'G' : 'H'),
-  };
+/** The original words of a chapter with the part of each verse that translates them */
+export const getOriginalChapter = async (chapterId: string): Promise<Record<string, OriginalVerse>> => {
+  const response = await fetch(`${import.meta.env.BASE_URL}interlinear/${chapterId.replace('.', '/')}.json`);
+  if (!response.ok) throw new Error(`Original text error: ${response.status}`);
+  const verses: ApiChapter = await response.json();
+  return Object.fromEntries(Object.entries(verses).map(([number, [text, words]]) => [number, {
+    text,
+    words: words.map(([word, strongs, ends]) => ({
+      text: word,
+      strongs,
+      pieces: ends.flatMap((start, index): [number, number][] => (index % 2 === 0 ? [[start, ends[index + 1]]] : [])),
+    })),
+  }]));
 };
 
 const ALLOWED_TAGS = new Set(['B', 'I', 'EM', 'STRONG', 'OL', 'UL', 'LI', 'P', 'BR']);

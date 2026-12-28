@@ -54,8 +54,6 @@ const CANON_BOOKS = BIBLE_SECTIONS.flatMap(({ books }) => books);
 
 export const getCanonBook = (bookId: string) => CANON_BOOKS.find(book => book.id === bookId);
 
-/** 1 for Genesis, 66 for Revelation */
-export const getBookNumber = (bookId: string) => CANON_BOOKS.findIndex(book => book.id === bookId) + 1;
 export const isNewTestament = (bookId: string) =>
   BIBLE_SECTIONS.some(({ testament, books }) => testament === 'new' && books.some(book => book.id === bookId));
 

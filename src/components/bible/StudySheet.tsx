@@ -1,17 +1,36 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { getToken } from '@/services/api';
-import { getDefinition, getOriginalVerse, translateDefinition } from '@/services/originalText';
-import { getBookNumber, isNewTestament } from '@/utils/bibleCanon';
+import { getDefinition, getOriginalChapter, translateDefinition, type OriginalWord } from '@/services/originalText';
+import { isNewTestament } from '@/utils/bibleCanon';
 import { BIBLE_PLACES, findPlaces, getMapEmbedUrl, getMapUrl, type BiblePlace } from '@/utils/biblePlaces';
 
 export type StudyTab = 'original' | 'places';
 
 type DefinitionLanguage = 'en' | 'es';
 const LANGUAGE_KEY = 'study-language';
+
+/** "Conforme … multitud": the words of the verse that translate an original one */
+const getTranslation = (verse: string, { pieces }: OriginalWord) => pieces.map(([start, end]) => verse.slice(start, end)).join(' … ');
+
+/** Whether two texts are the same version, whatever their spaces, signs and capitals */
+const getLetters = (text: string) => text.toLowerCase().replace(/[^\p{L}]/gu, '');
+
+/** The verse with the translation of a word marked */
+const MarkedVerse = ({ text, pieces }: { text: string; pieces: [number, number][] }) => (
+  <>
+    {pieces.map(([start, end], index) => (
+      <Fragment key={start}>
+        {text.slice(index > 0 ? pieces[index - 1][1] : 0, start)}
+        <mark className="rounded bg-brand px-0.5 text-ink">{text.slice(start, end)}</mark>
+      </Fragment>
+    ))}
+    {text.slice(pieces.length > 0 ? pieces[pieces.length - 1][1] : 0)}
+  </>
+);
 
 interface StudySheetProps {
   tab: StudyTab | null;
@@ -66,17 +85,21 @@ export const StudySheet = ({ tab, onTabChange, isDesktop, chapterId, reference, 
 );
 
 const OriginalWords = ({ chapterId, reference, verse }: Pick<StudySheetProps, 'chapterId' | 'reference' | 'verse'>) => {
-  const [bookId, chapter] = chapterId.split('.');
-  const isNew = isNewTestament(bookId);
+  const isNew = isNewTestament(chapterId.split('.')[0]);
   const verseNumber = verse ? parseInt(verse.number, 10) : NaN;
-  const [strongs, setStrongs] = useState<string | null>(null);
+  // Its place in the verse: the same word may come twice
+  const [selected, setSelected] = useState<number | null>(null);
 
-  const original = useQuery({
-    queryKey: ['original-verse', chapterId, verseNumber],
-    queryFn: () => getOriginalVerse(getBookNumber(bookId), Number(chapter), verseNumber, isNew),
-    enabled: !!verse && !Number.isNaN(verseNumber) && getBookNumber(bookId) > 0,
+  const chapter = useQuery({
+    queryKey: ['original-chapter', chapterId],
+    queryFn: () => getOriginalChapter(chapterId),
+    enabled: !!verse,
     staleTime: Infinity,
   });
+  const original = chapter.data?.[verseNumber];
+  const word = selected === null ? undefined : original?.words[selected];
+  const strongs = word?.strongs;
+  const translated = word && original ? getTranslation(original.text, word) : '';
   const definition = useQuery({
     queryKey: ['strongs', strongs],
     queryFn: () => getDefinition(strongs!),
@@ -101,7 +124,7 @@ const OriginalWords = ({ chapterId, reference, verse }: Pick<StudySheetProps, 'c
   });
   const shown = inSpanish && translation.data ? translation.data : definition.data;
 
-  useEffect(() => setStrongs(null), [chapterId, verseNumber]);
+  useEffect(() => setSelected(null), [chapterId, verseNumber]);
 
   if (!verse) {
     return (
@@ -112,40 +135,55 @@ const OriginalWords = ({ chapterId, reference, verse }: Pick<StudySheetProps, 'c
   }
 
   const originalLanguage = isNew ? 'griego' : 'hebreo';
+  const isSameVersion = !!original && getLetters(original.text) === getLetters(verse.text);
+  const marked = original && <MarkedVerse text={original.text} pieces={word?.pieces ?? []} />;
   return (
     <div className="space-y-5">
       <div>
         <p className="font-medium">{reference}:{verse.number}</p>
-        <p className="quote mt-1 text-base">{verse.text}</p>
+        <p className="quote mt-1 text-base">{isSameVersion ? marked : verse.text}</p>
+        {original && !isSameVersion && (
+          <div className="mt-3 border-l-2 border-border pl-3">
+            <p className="text-xs text-muted-foreground">En la Reina-Valera 1909, enlazada palabra por palabra</p>
+            <p className="quote mt-1 text-base">{marked}</p>
+          </div>
+        )}
       </div>
 
-      {original.isLoading && <p role="status" className="text-muted-foreground">Buscando el texto en {originalLanguage}…</p>}
-      {original.isError && <p>No se pudo cargar el texto en {originalLanguage}. Revisa tu conexión.</p>}
-      {original.data && (
+      {chapter.isLoading && <p role="status" className="text-muted-foreground">Buscando el texto en {originalLanguage}…</p>}
+      {chapter.isError && <p>No se pudo cargar el texto en {originalLanguage}. Revisa tu conexión.</p>}
+      {chapter.data && !original && (
+        <p>{isNew ? 'Este versículo no está en los manuscritos griegos más antiguos.' : 'No tenemos las palabras en hebreo de este versículo.'}</p>
+      )}
+      {original && (
         <div>
-          <p className="mb-3 text-sm text-muted-foreground">En {originalLanguage}. Toca una palabra para ver qué significa.</p>
+          <p className="mb-3 text-sm text-muted-foreground">En {originalLanguage}, con su traducción debajo. Toca una palabra para verla en el versículo y saber qué significa.</p>
           <ul
-            dir={original.data.language === 'hebrew' ? 'rtl' : 'ltr'}
-            lang={original.data.language === 'hebrew' ? 'he' : 'grc'}
+            dir={isNew ? 'ltr' : 'rtl'}
+            lang={isNew ? 'grc' : 'he'}
             className="flex flex-wrap gap-1.5"
           >
-            {original.data.words.map((word, index) => {
-              const number = word.strongs[0];
+            {original.words.map((item, index) => {
+              const translation = getTranslation(original.text, item);
+              const isSelected = selected === index;
               return (
-                <li key={`${index}-${word.text}`}>
+                <li key={index}>
                   <button
                     type="button"
-                    disabled={!number}
-                    aria-pressed={!!number && strongs === number}
-                    onClick={() => setStrongs(number)}
+                    disabled={!item.strongs && !translation}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelected(index)}
                     className={cn(
                       'flex flex-col items-center rounded-xl px-2.5 py-1.5 transition-colors hover:bg-muted disabled:hover:bg-transparent',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      number && strongs === number && 'bg-brand text-ink hover:bg-brand'
+                      isSelected && 'bg-brand text-ink hover:bg-brand'
                     )}
                   >
-                    <span className="text-2xl leading-snug">{word.text}</span>
-                    {number && <span dir="ltr" className="text-[11px] opacity-70">{number}</span>}
+                    <span className="text-2xl leading-snug">{item.text}</span>
+                    <span dir="ltr" lang="es" className="max-w-36 text-sm leading-tight">
+                      {translation || <><span aria-hidden="true">—</span><span className="sr-only">sin traducción propia</span></>}
+                    </span>
+                    {item.strongs && <span dir="ltr" className="mt-0.5 text-[11px] opacity-70">{item.strongs}</span>}
                   </button>
                 </li>
               );
@@ -154,8 +192,11 @@ const OriginalWords = ({ chapterId, reference, verse }: Pick<StudySheetProps, 'c
         </div>
       )}
 
-      {strongs && (
+      {word && (
         <section aria-live="polite" className="rounded-2xl bg-muted p-4">
+          <p className="mb-3">
+            {translated ? <>Aquí se traduce <strong className="font-medium">«{translated}»</strong>.</> : 'No tiene una palabra propia en este versículo.'}
+          </p>
           {definition.isLoading && <p className="text-muted-foreground">Buscando {strongs}…</p>}
           {definition.isError && <p>No se pudo cargar la definición.</p>}
           {definition.data && shown && (
@@ -206,7 +247,10 @@ const OriginalWords = ({ chapterId, reference, verse }: Pick<StudySheetProps, 'c
       )}
 
       <p className="text-xs text-muted-foreground">
-        Texto {isNew ? 'griego de Tischendorf' : 'hebreo del Códice de Leningrado'} con números Strong, de bolls.life.
+        Texto {isNew ? 'griego de la SBL' : 'hebreo del Códice de Leningrado'} enlazado con la Reina-Valera 1909 por BiblioNexus y Clear Bible (
+        <a href="https://github.com/Clear-Bible/Alignments" target="_blank" rel="noreferrer" className="underline underline-offset-2">Alignments</a>,{' '}
+        <a href="https://creativecommons.org/licenses/by/4.0/deed.es" target="_blank" rel="noreferrer" className="underline underline-offset-2">CC BY 4.0</a>
+        ), con cambios: completamos de forma automática los enlaces que faltaban, y alguno puede fallar. Diccionario de bolls.life.
       </p>
     </div>
   );
