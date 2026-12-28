@@ -12,7 +12,7 @@ services:
       sh -c "python manage.py migrate --noinput
       && python manage.py collectstatic --noinput
       && gunicorn bibly_backend.wsgi --bind 0.0.0.0:8000 --workers 3 --timeout 60 --access-logfile -"
-    environment:
+    environment: &backend-environment
       - DJANGO_DEBUG=false
       - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
       - DJANGO_ALLOWED_HOSTS=${DOMAIN:?Set DOMAIN in .env}
@@ -20,10 +20,31 @@ services:
       - DJANGO_BEHIND_PROXY=true
       - DJANGO_DATA_DIR=/data
       - BIBLE_API_KEY=${BIBLE_API_KEY:-}
+      # Email notices. Without EMAIL_HOST the app works, but sends none
+      - APP_URL=https://${DOMAIN}
+      - EMAIL_HOST=${EMAIL_HOST:-}
+      - EMAIL_PORT=${EMAIL_PORT:-587}
+      - EMAIL_HOST_USER=${EMAIL_HOST_USER:-}
+      - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
     volumes:
       - strahan-data:/data
     networks:
       - default
+
+  # Emails what is new every five minutes
+  notices:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    command: sh -c "while true; do sleep 300; python manage.py send_notices; done"
+    environment: *backend-environment
+    volumes:
+      - strahan-data:/data
+    depends_on:
+      - backend
 
   web:
     build:

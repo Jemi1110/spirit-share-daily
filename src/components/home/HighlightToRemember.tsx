@@ -1,42 +1,25 @@
-import { useQuery } from '@tanstack/react-query';
 import { differenceInCalendarDays, formatDistanceToNow, startOfYear } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Link } from 'react-router-dom';
 import { colorVar } from '@/components/reader/colors';
 import { getPassagePath } from '@/hooks/useBible';
 import { useBibleHighlights } from '@/hooks/useBibleHighlights';
-import { useProfile } from '@/hooks/useProfile';
-import { bookHighlightAPI, getToken } from '@/services/api';
+import { useOwnBookHighlights } from '@/hooks/useOwnBookHighlights';
 import { getTitle } from '@/utils/library';
-
-interface BookHighlight {
-  id: string;
-  user: number;
-  document_id: string;
-  document_title: string;
-  highlighted_text: string;
-  color: string;
-  created_at: string;
-}
 
 /** One of the user's own highlights, from the Bible or a book. A different one each day */
 export const HighlightToRemember = () => {
-  const { data: profile } = useProfile();
   const { highlights: bibleHighlights } = useBibleHighlights();
-  const { data: bookHighlights } = useQuery({
-    queryKey: ['highlights'],
-    queryFn: () => bookHighlightAPI.getAll() as Promise<BookHighlight[]>,
-    enabled: !!getToken(),
-  });
+  const { highlights: bookHighlights } = useOwnBookHighlights();
   // Waits for both, so it doesn't change while the page loads
-  if (!profile || !bibleHighlights || !bookHighlights) return null;
+  if (!bibleHighlights || !bookHighlights) return null;
 
   const own = [
     ...bibleHighlights.map(item => ({
       text: item.text, color: item.color, source: item.reference, createdAt: item.created_at,
       to: `${getPassagePath(item.bible_id, item.chapter_id)}?nota=${encodeURIComponent(item.id)}`,
     })),
-    ...bookHighlights.filter(item => item.user === profile.id).map(item => ({
+    ...bookHighlights.map(item => ({
       text: item.highlighted_text, color: item.color, source: getTitle({ name: item.document_title }), createdAt: item.created_at,
       to: `/collaborative-reader/${item.document_id}?nota=${encodeURIComponent(item.id)}`,
     })),

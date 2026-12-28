@@ -1,17 +1,20 @@
-import { useState, type ChangeEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Trash2 } from "lucide-react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
 import Layout from "@/components/Layout";
 import { BookCover } from "@/components/BookCover";
 import { BookCollection } from "@/components/library/BookCollection";
+import { BookHighlightList } from "@/components/library/BookHighlightList";
+import { BookmarkList } from "@/components/library/BookmarkList";
 import { UploadButton } from "@/components/LibraryShelf";
 import { PageHeader } from "@/components/PageHeader";
+import { ProfileNav } from "@/components/ProfileNav";
 import { colorVar } from "@/components/reader/colors";
 import { Button } from "@/components/ui/button";
-import { getBiblePosition, getPassagePath, getUploadedBibleId, useBibleVersions, useChaptersRead } from "@/hooks/useBible";
+import { getBiblePosition, getPassagePath, useBibleVersions, useChaptersRead } from "@/hooks/useBible";
+import { useBookActions } from "@/hooks/useBookActions";
 import { HIGHLIGHT_CATEGORIES, useBibleHighlights } from "@/hooks/useBibleHighlights";
 import { useLibrary } from "@/hooks/useLibrary";
 import { useProfile } from "@/hooks/useProfile";
@@ -21,15 +24,12 @@ import { BIBLE_SECTIONS, isCanonChapter } from "@/utils/bibleCanon";
 import { getCurrentBook, getTitle, type LibraryDocument } from "@/utils/library";
 
 const TOTAL_CHAPTERS = BIBLE_SECTIONS.flatMap(section => section.books).reduce((sum, book) => sum + book.chapters, 0);
-const ALLOWED_EXTENSIONS = /\.(pdf|epub|txt|json|xml)$/i;
 
 const cardFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 const cardButton = "inline-flex h-11 items-center gap-2 rounded-full px-5 text-base font-medium";
 const cardArrow = "h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none";
 
 const Library = () => {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const view = searchParams.get("vista");
   const { data: profile } = useProfile();
@@ -39,70 +39,13 @@ const Library = () => {
   });
   const { data: entries } = useLibrary();
   const { chaptersRead } = useChaptersRead();
-  const [isUploading, setIsUploading] = useState(false);
+  const { open: openDocument, upload, isUploading, share, remove } = useBookActions();
 
   // The Bible had its own tabs here before
   if (view === "biblia" || view === "buscar") return <Navigate to="/bible/read" replace />;
   const isHighlights = view === "subrayados";
-
-  const refresh = () => Promise.all(
-    ["documents", "library", "shelves"].map(key => queryClient.invalidateQueries({ queryKey: [key] }))
-  );
-
-  const openDocument = (document: LibraryDocument) => {
-    if (document.is_bible) navigate(getPassagePath(getUploadedBibleId(document.id), getBiblePosition().chapterId));
-    else navigate(`/collaborative-reader/${document.id}`);
-  };
-
-  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.target;
-    const file = input.files?.[0];
-    if (!file) return;
-    if (!ALLOWED_EXTENSIONS.test(file.name)) {
-      toast.error("Ese tipo de archivo no se puede abrir. Sube un EPUB, PDF, TXT, o una Biblia en XML o JSON.");
-      return;
-    }
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("name", file.name);
-    formData.append("description", "");
-
-    setIsUploading(true);
-    try {
-      const document = await documentAPI.upload(formData) as LibraryDocument;
-      await refresh();
-      toast.success(`${getTitle(document)} está en tu biblioteca`);
-      if (document.is_bible || ["epub", "pdf"].includes(document.file_type)) openDocument(document);
-    } catch {
-      toast.error("No se pudo subir el archivo. Inténtalo otra vez.");
-    } finally {
-      setIsUploading(false);
-      input.value = "";
-    }
-  };
-
-  const share = async (document: LibraryDocument) => {
-    const email = window.prompt("¿Con quién quieres compartirlo? Escribe su correo:")?.trim();
-    if (!email) return;
-    try {
-      await documentAPI.share(document.id, email);
-      await refresh();
-      toast.success(`Compartido con ${email}`);
-    } catch {
-      toast.error("No se pudo compartir. Revisa que esa persona tenga cuenta en Strahan.");
-    }
-  };
-
-  const remove = async (document: LibraryDocument) => {
-    if (!window.confirm(`¿Eliminar «${getTitle(document)}»? También se borrarán sus notas. No se puede deshacer.`)) return;
-    try {
-      await documentAPI.delete(document.id);
-      await refresh();
-      toast.success("Eliminado");
-    } catch {
-      toast.error("No se pudo eliminar");
-    }
-  };
+  const isBookmarks = view === "marcadores";
+  const isFromBooks = searchParams.get("de") === "libros";
 
   const current = getCurrentBook(documents || [], entries);
   const currentPercent = (current && entries?.get(current.id)?.percentage) || 0;
@@ -113,13 +56,20 @@ const Library = () => {
   return (
     <Layout>
       <div className="space-y-8">
-        <PageHeader
-          title="Biblioteca"
-          description="Tus libros y la Biblia, en un solo lugar."
-          action={<UploadButton isUploading={isUploading} onUpload={upload} />}
-        />
+        {getToken() ? (
+          <>
+            <ProfileNav action={<UploadButton isUploading={isUploading} onUpload={upload} />} />
+            <h1 className="sr-only">{isHighlights ? "Subrayados" : isBookmarks ? "Marcadores" : "Biblioteca"}</h1>
+          </>
+        ) : (
+          <PageHeader
+            title="Biblioteca"
+            description="Tus libros y la Biblia, en un solo lugar."
+            action={<UploadButton isUploading={isUploading} onUpload={upload} />}
+          />
+        )}
 
-        <div className={cn("grid gap-4", current && "lg:grid-cols-[1.5fr_1fr]")}>
+        {!isHighlights && !isBookmarks && <div className={cn("grid gap-4", current && "lg:grid-cols-[1.5fr_1fr]")}>
           {current && (
             <Link to={`/collaborative-reader/${current.id}`} className={cn("surface-ink group flex items-center gap-5 sm:gap-8 sm:p-8", cardFocus)}>
               <BookCover id={current.id} title={getTitle(current)} url={current.cover_url} className="w-24 shrink-0 p-3 pl-5 shadow-xl sm:w-36 [&>span:first-child]:text-sm sm:[&>span:first-child]:text-xl" />
@@ -162,22 +112,24 @@ const Library = () => {
               <ArrowRight className={cardArrow} />
             </span>
           </Link>
-        </div>
+        </div>}
 
-        <div role="group" aria-label="Sección" className="flex gap-2">
-          {[{ label: "Mis libros", value: false }, { label: "Subrayados de la Biblia", value: true }].map(tab => (
-            <Button
-              key={tab.label}
-              variant={isHighlights === tab.value ? "default" : "outline"}
-              aria-pressed={isHighlights === tab.value}
-              onClick={() => setSearchParams(tab.value ? { vista: "subrayados" } : {}, { replace: true })}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </div>
+        {isHighlights && (
+          <div role="group" aria-label="De dónde son" className="flex gap-2">
+            {[{ label: "De la Biblia", value: false }, { label: "De tus libros", value: true }].map(tab => (
+              <Button
+                key={tab.label}
+                variant={isFromBooks === tab.value ? "default" : "outline"}
+                aria-pressed={isFromBooks === tab.value}
+                onClick={() => setSearchParams({ vista: "subrayados", ...(tab.value && { de: "libros" }) }, { replace: true })}
+              >
+                {tab.label}
+              </Button>
+            ))}
+          </div>
+        )}
 
-        {isHighlights ? <BibleHighlightList /> : (
+        {isBookmarks ? <BookmarkList /> : isHighlights ? (isFromBooks ? <BookHighlightList /> : <BibleHighlightList />) : (
           <>
             {isError && <p>No se pudieron cargar tus libros. Revisa tu conexión y recarga la página.</p>}
             {!documents && !isError && <p role="status" className="text-muted-foreground">Cargando tus libros…</p>}
@@ -208,7 +160,7 @@ const BibleHighlightList = () => {
   if (!highlights?.length) {
     return (
       <EmptyState title="Todavía no has subrayado la Biblia" action={<Button asChild><Link to="/bible/read">Abrir la Biblia</Link></Button>}>
-        Mientras lees, toca los números de los versículos o selecciona unas palabras para subrayarlas. Los subrayados de tus libros están dentro de cada libro, en «Notas».
+        Mientras lees, toca los números de los versículos o selecciona unas palabras para subrayarlas.
       </EmptyState>
     );
   }

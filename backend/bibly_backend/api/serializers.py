@@ -2,9 +2,13 @@ import uuid
 
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import Count, Q
+from django.utils import timezone
+from .bible_canon import CHAPTERS
 from .document_links import get_audio_link, get_cover_link, get_document_link
 from .models import (
-    BibleHighlight, BibleHighlightComment, BibleVersion, Verse, Highlight, Devotional, StudyMaterial, Document,
+    Audience, BiblePlan, Meeting, MeetingAnswer, MeetingQuestion, BibleHighlight, BibleHighlightComment, BibleVersion, Bookmark, PinnedBook, Verse, Highlight, Devotional, StudyMaterial, Document,
     PrayerRequest, Post, Comment, Blog, BookHighlight, BookHighlightComment,
     Partner, ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress, Series, SeriesDay, Shelf
 )
@@ -17,8 +21,11 @@ class UserSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'bio', 'avatar', 'followers_count', 'following_count']
-        read_only_fields = ['id', 'avatar']  # The photo has its own endpoint, which draws it again
+        fields = [
+            'id', 'username', 'email', 'email_notices', 'bio', 'avatar', 'banner', 'favorite_author',
+            'followers_count', 'following_count'
+        ]
+        read_only_fields = ['id', 'avatar', 'banner']  # The pictures have their own endpoints, which draw them again
     
     def get_followers_count(self, obj):
         return obj.followers.count()
@@ -27,9 +34,18 @@ class UserSerializer(serializers.ModelSerializer):
         return obj.following.count()
 
 class PublicUserSerializer(UserSerializer):
-    """What other people can see about a user: everything except the email"""
+    """What goes with everything a user shares. Never the email"""
     class Meta(UserSerializer.Meta):
-        fields = [field for field in UserSerializer.Meta.fields if field != 'email']
+        fields = [field for field in UserSerializer.Meta.fields if field not in ('email', 'email_notices', 'banner', 'favorite_author')]
+
+class PublicProfileSerializer(UserSerializer):
+    """What other people see on someone's profile: everything except the email"""
+    class Meta(UserSerializer.Meta):
+        fields = [field for field in UserSerializer.Meta.fields if field not in ('email', 'email_notices')]
+
+class PinnedBooksSerializer(serializers.Serializer):
+    documents = serializers.ListField(child=serializers.UUIDField(), max_length=PinnedBook.MAX_BOOKS, required=False)
+    visibility = serializers.ChoiceField(choices=Audience.choices, required=False)
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
@@ -162,12 +178,25 @@ class PrayerRequestSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
     prayer_count = serializers.SerializerMethodField()
     has_prayed = serializers.SerializerMethodField()
+    group_name = serializers.CharField(source='group.name', read_only=True, default=None)
     
     class Meta:
         model = PrayerRequest
-        fields = '__all__'
-        read_only_fields = ['id', 'user', 'prayed_by', 'answered_at', 'created_at']
+        exclude = ['prayed_by']  # How many is enough: who did is theirs to tell
+        read_only_fields = ['id', 'user', 'answered_at', 'created_at']
         extra_kwargs = {'description': {'required': False, 'allow_blank': True}}
+    
+    def validate(self, data):
+        if not data.keys() & {'visibility', 'group'}:
+            return data
+        value = lambda field, default=None: data.get(field, getattr(self.instance, field, default))
+        visibility = value('visibility', Audience.EVERYONE)
+        group = value('group') if visibility == PrayerRequest.GROUP else None
+        if visibility == PrayerRequest.GROUP and (
+            not group or not group.members.filter(pk=self.context['request'].user.pk).exists()
+        ):
+            raise serializers.ValidationError({'group': 'Choose one of your groups.'})
+        return {**data, 'visibility': visibility, 'group': group}
     
     def get_prayer_count(self, obj):
         return len(obj.prayed_by.all())
@@ -183,6 +212,11 @@ class CommentSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'user', 'devotional', 'blog', 'created_at']
         extra_kwargs = {'content': {'max_length': 2000}}
+    
+    def validate_post(self, post):
+        if post and not Post.objects.visible_to(self.context['request'].user).filter(pk=post.pk).exists():
+            raise serializers.ValidationError('This post does not exist.')
+        return post
 
 class PostSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
@@ -194,6 +228,7 @@ class PostSerializer(serializers.ModelSerializer):
         model = Post
         fields = '__all__'
         read_only_fields = ['id', 'user', 'likes', 'created_at']
+        extra_kwargs = {'content': {'max_length': 2000}}
     
     def get_likes_count(self, obj):
         return obj.likes.count()
@@ -258,6 +293,28 @@ class ShelfSerializer(serializers.ModelSerializer):
         accessible = Document.objects.accessible_to(self.context['request'].user)
         return [str(pk) for pk in accessible.filter(shelves=shelf).values_list('pk', flat=True)]
 
+class BookmarkSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Bookmark
+        fields = [
+            'id', 'document', 'chapter_number', 'position', 'bible_id', 'chapter_id', 'label', 'text', 'created_at'
+        ]
+        read_only_fields = ['id', 'created_at']
+    
+    def validate_document(self, document):
+        if document and not Document.objects.accessible_to(self.context['request'].user).filter(pk=document.pk).exists():
+            raise serializers.ValidationError('You cannot open this book.')
+        return document
+    
+    def validate(self, data):
+        is_in_bible = bool(data.get('bible_id') and data.get('chapter_id'))
+        if data.get('document'):
+            if data.get('bible_id') or data.get('chapter_id'):
+                raise serializers.ValidationError('A bookmark is in a book or in the Bible, not in both.')
+        elif not is_in_bible:
+            raise serializers.ValidationError('Say the book, or the version and chapter of the Bible.')
+        return data
+
 class ReadingGroupSerializer(serializers.ModelSerializer):
     owner = MemberSerializer(read_only=True)
     members = MemberSerializer(many=True, read_only=True)
@@ -267,6 +324,82 @@ class ReadingGroupSerializer(serializers.ModelSerializer):
         model = ReadingGroup
         fields = ['id', 'name', 'description', 'owner', 'members', 'books', 'invite_code', 'created_at']
         read_only_fields = ['id', 'invite_code', 'created_at']
+
+class MeetingQuestionSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(required=False)  # Says which one is being changed
+    answers = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = MeetingQuestion
+        fields = ['id', 'text', 'answers']
+    
+    def get_answers(self, question):
+        """The user's own and the shared ones. Who leads the group sees them all"""
+        user, group = self.context['request'].user, question.meeting.group
+        members = {member.pk for member in group.members.all()}
+        return [
+            MeetingAnswerSerializer(answer, context=self.context).data for answer in question.answers.all()
+            if answer.user_id in members and (answer.user_id == user.pk or answer.is_shared or group.owner_id == user.pk)
+        ]
+
+class MeetingAnswerSerializer(serializers.ModelSerializer):
+    user = MemberSerializer(read_only=True)
+    
+    class Meta:
+        model = MeetingAnswer
+        fields = ['user', 'text', 'is_shared']
+
+class MeetingSerializer(serializers.ModelSerializer):
+    group_name = serializers.CharField(source='group.name', read_only=True)
+    questions = MeetingQuestionSerializer(many=True, required=False)
+    
+    class Meta:
+        model = Meeting
+        fields = ['id', 'group', 'group_name', 'starts_at', 'time_zone', 'place', 'reading', 'questions']
+        read_only_fields = ['id']
+        extra_kwargs = {'time_zone': {'write_only': True}}
+    
+    def validate_group(self, group):
+        if self.instance and group != self.instance.group:
+            raise serializers.ValidationError('A meeting cannot move to another group.')
+        if group.owner != self.context['request'].user:
+            raise serializers.ValidationError('Only who leads the group can do this.')
+        return group
+    
+    def validate_questions(self, questions):
+        if len(questions) > MeetingQuestion.MAX_QUESTIONS:
+            raise serializers.ValidationError('Too many questions.')
+        ids = [question['id'] for question in questions if 'id' in question]
+        known = set(self.instance.questions.values_list('pk', flat=True)) if self.instance else set()
+        if len(ids) != len(set(ids)) or not known.issuperset(ids):
+            raise serializers.ValidationError('Unknown question.')
+        return questions
+    
+    def save_questions(self, meeting, questions):
+        """The ones that stay keep their answers"""
+        meeting.questions.exclude(pk__in=[question['id'] for question in questions if 'id' in question]).delete()
+        for order, question in enumerate(questions):
+            if 'id' in question:
+                meeting.questions.filter(pk=question['id']).update(text=question['text'], order=order)
+            else:
+                meeting.questions.create(text=question['text'], order=order)
+    
+    @transaction.atomic
+    def create(self, data):
+        questions = data.pop('questions', [])
+        meeting = super().create(data)
+        self.save_questions(meeting, questions)
+        return meeting
+    
+    @transaction.atomic
+    def update(self, meeting, data):
+        questions = data.pop('questions', None)
+        if any(field in data and data[field] != getattr(meeting, field) for field in ('starts_at', 'place')):
+            data['announced_at'] = timezone.now()
+        meeting = super().update(meeting, data)
+        if questions is not None:
+            self.save_questions(meeting, questions)
+        return meeting
 
 class GroupInvitationSerializer(serializers.ModelSerializer):
     """What someone with the invitation link can see before joining"""
@@ -438,6 +571,53 @@ class ReadingPlanSerializer(serializers.ModelSerializer):
         if not 0 <= days <= self.MAX_DAYS:
             raise serializers.ValidationError({'end_date': 'The plan has to last between a day and a year.'})
         return data
+
+class BiblePlanSerializer(serializers.ModelSerializer):
+    group_name = serializers.CharField(source='group.name', read_only=True)
+    books = serializers.ListField(child=serializers.ChoiceField(choices=list(CHAPTERS)), allow_empty=False)
+    read = serializers.SerializerMethodField()
+    progress = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = BiblePlan
+        fields = ['id', 'group', 'group_name', 'books', 'start_date', 'end_date', 'read', 'progress']
+    
+    def get_read(self, plan):
+        """The chapters the person asking has read for this plan"""
+        return list(plan.chapters_read.filter(user=self.context['request'].user).values_list('chapter_id', flat=True))
+    
+    def get_progress(self, plan):
+        """How many chapters each member has read. Those who haven't begun aren't here"""
+        rows = plan.chapters_read.filter(user__in=plan.group.members.all()).values('user').annotate(count=Count('pk'))
+        return [{'user': row['user'], 'count': row['count']} for row in rows.order_by('user')]
+    
+    def validate_group(self, group):
+        if self.instance and group != self.instance.group:
+            raise serializers.ValidationError('A plan cannot move to another group.')
+        if group.owner != self.context['request'].user:
+            raise serializers.ValidationError('Only who leads the group can do this.')
+        return group
+    
+    def validate_books(self, books):
+        if len(books) != len(set(books)):
+            raise serializers.ValidationError('A book is repeated.')
+        return books
+    
+    def validate(self, data):
+        start, end = (data.get(field) or getattr(self.instance, field) for field in ('start_date', 'end_date'))
+        if not 0 <= (end - start).days <= ReadingPlanSerializer.MAX_DAYS:
+            raise serializers.ValidationError({'end_date': 'The plan has to last between a day and a year.'})
+        return data
+    
+    @transaction.atomic
+    def update(self, plan, data):
+        plan = super().update(plan, data)
+        # What was read of the books that are no longer in the plan
+        kept = Q()
+        for book in plan.books:
+            kept |= Q(chapter_id__startswith=f'{book}.')
+        plan.chapters_read.exclude(kept).delete()
+        return plan
 
 class ReadingProgressSerializer(serializers.ModelSerializer):
     progress_percentage = serializers.ReadOnlyField()

@@ -8,6 +8,7 @@ import { GroupNotes } from '@/components/groups/GroupNotes';
 import { JoinGroup } from '@/components/groups/JoinGroup';
 import Layout from '@/components/Layout';
 import { PageHeader } from '@/components/PageHeader';
+import { ProfileNav } from '@/components/ProfileNav';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,6 +34,7 @@ const Groups = () => {
   return (
     <Layout>
       <div className="space-y-8">
+        <ProfileNav />
         <PageHeader
           title="Grupos de lectura"
           description="Lean el mismo libro y compartan notas al margen."

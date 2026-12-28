@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { BarChart3, UserPlus, Home, Library, LogOut, MessagesSquare, Moon, Sun, User, Users, type LucideIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { BarChart3, UserPlus, Home, Library, LogOut, MessagesSquare, Moon, Search, Settings, Sun, User, Users, type LucideIcon } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { Logo } from "@/components/Logo";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { SearchDialog } from "@/components/SearchDialog";
 import { TopBar } from "@/components/TopBar";
 import { Button } from "@/components/ui/button";
 import { NotificationsBell } from "@/components/NotificationsBell";
@@ -23,7 +24,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { icon: Home, label: "Inicio", path: "/feed" },
-  { icon: Library, label: "Biblioteca", path: "/bible" },
+  { icon: Library, label: "Biblioteca", path: "/bible", paths: ["/books"] },
   { icon: Users, label: "Grupos", path: "/groups" },
   { icon: MessagesSquare, label: "Comunidad", path: "/community", paths: ["/devotionals", "/blog"] },
 ];
@@ -53,6 +54,7 @@ const CurrentStroke = () => {
 /** The sections are on top on a computer and at the bottom, within reach of the thumb, on a phone */
 const Layout = ({ children }: { children: ReactNode }) => {
   const { pathname } = useLocation();
+  const [isSearching, setIsSearching] = useState(false);
   const isActive = ({ path, paths = [] }: NavItem) =>
     [path, ...paths].some(item => pathname === item || pathname.startsWith(`${item}/`));
 
@@ -78,8 +80,13 @@ const Layout = ({ children }: { children: ReactNode }) => {
             </Link>
           ))}
         </nav>
-        <div className="flex items-center gap-1 justify-self-end"><NotificationsBell /><AccountMenu /></div>
+        <div className="flex items-center gap-1 justify-self-end">
+          <Button variant="ghost" size="icon" aria-label="Buscar" title="Buscar" onClick={() => setIsSearching(true)}><Search /></Button>
+          <NotificationsBell />
+          <AccountMenu />
+        </div>
       </TopBar>
+      <SearchDialog open={isSearching} onOpenChange={setIsSearching} />
 
       <main className="mx-auto max-w-6xl px-4 pb-28 pt-6 md:pb-20 md:pt-10 lg:px-8">{children}</main>
 
@@ -133,11 +140,13 @@ const AccountMenu = () => {
         <DropdownMenuItem asChild className={menuItemClass}><Link to="/profile"><User className="h-4 w-4" />Ver perfil</Link></DropdownMenuItem>
         <DropdownMenuItem asChild className={menuItemClass}><Link to="/stats"><BarChart3 className="h-4 w-4" />Tu lectura</Link></DropdownMenuItem>
         <DropdownMenuItem asChild className={menuItemClass}><Link to="/friends"><UserPlus className="h-4 w-4" />Amigos</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild className={menuItemClass}><Link to="/profile?editar=1"><Settings className="h-4 w-4" />Ajustes de la cuenta</Link></DropdownMenuItem>
         <DropdownMenuItem onSelect={toggleTheme} className={menuItemClass}>
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           {theme === "dark" ? "Tema claro" : "Tema oscuro"}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={logout} className={menuItemClass}><LogOut className="h-4 w-4" />Cerrar sesión</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={logout} className={cn(menuItemClass, "text-destructive focus:text-destructive")}><LogOut className="h-4 w-4" />Cerrar sesión</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

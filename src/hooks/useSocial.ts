@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import type { Audience } from '@/utils/audience';
 import { ApiError, activityAPI, devotionalDayAPI, friendAPI, getToken } from '@/services/api';
 import { getToday } from '@/utils/readingPlan';
 
@@ -96,7 +97,7 @@ export const useDevotionalDay = () => {
 };
 
 export interface ActivityEvent {
-  type: 'devotional_day' | 'chapter' | 'highlight' | 'note' | 'bible_highlight' | 'bible_note' | 'devotional' | 'blog' | 'prayer';
+  type: 'devotional_day' | 'chapter' | 'highlight' | 'note' | 'bible_highlight' | 'bible_note' | 'devotional' | 'blog' | 'prayer' | 'post';
   user: { id: number; username: string; avatar?: string | null };
   created_at: string;
   id?: string;
@@ -109,12 +110,14 @@ export interface ActivityEvent {
   text?: string;
   color?: string;
   has_audio?: boolean;
+  /** Who can see a post */
+  visibility?: Audience;
 }
 
-/** What friends and the people of the user's groups did lately */
-export const useActivity = () => useQuery({
-  queryKey: ['activity'],
-  queryFn: () => activityAPI.getAll() as Promise<ActivityEvent[]>,
-  enabled: !!getToken(),
+/** What friends and the people of the user's groups did lately. With an id, only what that person did */
+export const useActivity = (userId?: number, isEnabled = true) => useQuery({
+  queryKey: ['activity', userId ?? 'all'],
+  queryFn: () => activityAPI.getAll(userId) as Promise<ActivityEvent[]>,
+  enabled: isEnabled && !!getToken(),
   refetchInterval: REFRESH_INTERVAL_MS,
 });

@@ -1,8 +1,10 @@
-import { CalendarDays } from 'lucide-react';
+import { BookOpen, CalendarDays } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BookCover } from '@/components/BookCover';
 import { PersonAvatar } from '@/components/PersonAvatar';
+import { useBiblePlans } from '@/hooks/useBiblePlans';
 import type { Group, GroupActivity } from '@/hooks/useGroups';
+import { getPlanName } from '@/utils/biblePlan';
 import { plural } from '@/utils/format';
 import { formatPlanDate, getTodayTarget, type ReadingPlan } from '@/utils/readingPlan';
 
@@ -28,6 +30,8 @@ export const GroupCard = ({ group, activity, plans }: GroupCardProps) => {
     || [...group.books].sort((a, b) => getAverage(group, activity, b.id) - getAverage(group, activity, a.id))[0];
   const average = book ? getAverage(group, activity, book.id) : 0;
   const target = plan && getTodayTarget(plan);
+  const { data: biblePlans } = useBiblePlans();
+  const biblePlan = biblePlans?.find(item => item.group === group.id);
 
   return (
     <Link
@@ -56,12 +60,18 @@ export const GroupCard = ({ group, activity, plans }: GroupCardProps) => {
             <span className="mt-1.5 block text-muted-foreground">El grupo va por el {average}%</span>
           </span>
         </span>
-      ) : (
+      ) : !biblePlan && (
         <span className="rounded-2xl border border-dashed border-input p-4 text-sm text-muted-foreground">
           Todavía no tienen libro. Entra y añade el primero.
         </span>
       )}
 
+      {biblePlan && (
+        <span className="flex items-center gap-2 rounded-2xl bg-muted px-3 py-2.5 text-sm">
+          <BookOpen aria-hidden className="h-4 w-4 shrink-0" />
+          <span><span className="font-medium">{getPlanName(biblePlan.books)}.</span> Hasta el {formatPlanDate(biblePlan.end_date)}.</span>
+        </span>
+      )}
       {plan && (
         <span className="flex items-center gap-2 rounded-2xl bg-muted px-3 py-2.5 text-sm">
           <CalendarDays aria-hidden className="h-4 w-4 shrink-0" />

@@ -6,6 +6,7 @@ import { externalBibleAPI } from '@/services/bibleApi';
 import { loadUploadedBible } from '@/services/uploadedBible';
 import type { BookDocument } from '@/hooks/useBook';
 import { getApiChapterHtml, getVersesHtml } from '@/utils/bibleHtml';
+import { BIBLE_PLANS_KEY, type BiblePlan } from '@/utils/biblePlan';
 
 // A Bible doesn't change: once loaded, it's kept until the page is closed
 const FOREVER = { staleTime: Infinity, gcTime: Infinity };
@@ -180,13 +181,20 @@ export const useChaptersRead = () => {
     mutationFn: ({ chapterId, isRead }: { chapterId: string; isRead: boolean }) =>
       (isRead ? bibleChapterAPI.markRead(chapterId) : bibleChapterAPI.unmarkRead(chapterId)),
     onMutate: ({ chapterId, isRead }) => {
-      queryClient.setQueryData<string[]>(readKey, (current = []) => {
+      const change = (current: string[] = []) => {
         const others = current.filter(id => id !== chapterId);
         return isRead ? [...others, chapterId] : others;
-      });
+      };
+      queryClient.setQueryData<string[]>(readKey, change);
+      queryClient.setQueryData<BiblePlan[]>(BIBLE_PLANS_KEY, plans => plans?.map(plan => (
+        plan.books.includes(chapterId.split('.')[0]) ? { ...plan, read: change(plan.read) } : plan
+      )));
     },
     onError: () => toast.error('No se pudo guardar tu avance'),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: readKey }),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: readKey });
+      queryClient.invalidateQueries({ queryKey: BIBLE_PLANS_KEY });
+    },
   });
   return { chaptersRead: data || [], setRead };
 };

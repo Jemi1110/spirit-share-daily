@@ -5,7 +5,7 @@ from rest_framework import mixins, viewsets, status, filters, serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly, AllowAny
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated, IsAuthenticatedOrReadOnly, AllowAny
 from django.contrib.auth import get_user_model, authenticate
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -16,7 +16,8 @@ from django.utils import timezone
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .avatars import draw_avatar, get_avatar_url
+from .avatars import AVATAR_SIZE, BANNER_SIZE, draw_photo, get_avatar_url
+from .bible_canon import is_chapter
 from .document_links import get_cover_link
 from .epub import read_epub
 from .permissions import IsCommentOwnerOrReadOnly, IsOwnerOrReadOnly
@@ -34,19 +35,19 @@ def home(request):
     return HttpResponse("Welcome to the Strahan backend!")
 
 from .models import (
-    BibleVersion, Verse, Highlight, Devotional, StudyMaterial, Document,
-    PrayerRequest, Post, Comment, Blog, BookHighlight, BookHighlightComment,
+    Audience, BibleVersion, Verse, Highlight, Devotional, StudyMaterial, Document,
+    BiblePlan, BiblePlanChapter, Meeting, MeetingQuestion, PinnedBook, PrayerRequest, Post, Comment, Blog, BookHighlight, BookHighlightComment,
     ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress,
-    BibleChapterRead, BibleHighlight, BibleHighlightComment, BookStatus, DevotionalDay, Friendship, Nudge, Partner, Series, Shelf
+    BibleChapterRead, BibleHighlight, BibleHighlightComment, Bookmark, BookStatus, DevotionalDay, Friendship, Nudge, Partner, Series, Shelf
 )
 from .serializers import (
     BibleHighlightCommentSerializer,
     BibleHighlightSerializer,
-    UserSerializer, PublicUserSerializer, UserRegistrationSerializer, BibleVersionSerializer,
+    BiblePlanSerializer, MeetingAnswerSerializer, MeetingSerializer, PinnedBooksSerializer, PublicProfileSerializer, UserSerializer, PublicUserSerializer, UserRegistrationSerializer, BibleVersionSerializer,
     VerseSerializer, HighlightSerializer, DevotionalSerializer,
     StudyMaterialSerializer, DocumentSerializer, PrayerRequestSerializer, 
     PostSerializer, CommentSerializer, BlogSerializer, BookHighlightSerializer,
-    BookHighlightCommentSerializer, GroupInvitationSerializer, ReadingDaySerializer,
+    BookHighlightCommentSerializer, BookmarkSerializer, GroupInvitationSerializer, ReadingDaySerializer,
     ReadingGroupSerializer, ReadingPlanSerializer, ReadingProgressSerializer,
     PartnerSerializer, SeriesDetailSerializer, SeriesSerializer, ShelfSerializer
 )
@@ -63,6 +64,9 @@ class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
     permission_classes = [IsAuthenticated]
 
     SEARCH_RESULTS = 10
+
+    def get_serializer_class(self):
+        return PublicProfileSerializer if self.action == 'retrieve' else super().get_serializer_class()
 
     def get_queryset(self):
         """`?search=` finds people by their user name, to add them as friends"""
@@ -105,22 +109,83 @@ class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
     @action(detail=False, methods=['post', 'delete'], serializer_class=UserSerializer)
     def avatar(self, request):
         """POST changes the user's photo, DELETE takes it off"""
-        user = request.user
+        return self.change_picture('avatar', AVATAR_SIZE)
+
+    @action(detail=False, methods=['post', 'delete'], serializer_class=UserSerializer)
+    def banner(self, request):
+        """The same for the picture behind the photo"""
+        return self.change_picture('banner', BANNER_SIZE)
+
+    def change_picture(self, field, size):
+        request, user = self.request, self.request.user
         photo = None
         if request.method == 'POST':
-            file = request.FILES.get('avatar')
-            photo = draw_avatar(file) if file else None
+            file = request.FILES.get(field)
+            photo = draw_photo(file, size) if file else None
             if not photo:
-                raise serializers.ValidationError({'avatar': 'Not a valid photo.'})
-        previous = user.avatar.name
+                raise serializers.ValidationError({field: 'Not a valid photo.'})
+        picture = getattr(user, field)
+        storage, previous = picture.storage, picture.name
         if photo:
-            user.avatar.save(f'{uuid.uuid4().hex}.jpg', photo, save=False)
+            picture.save(f'{uuid.uuid4().hex}.jpg', photo, save=False)
         else:
-            user.avatar = None
-        user.save(update_fields=['avatar'])
+            setattr(user, field, '')
+        user.save(update_fields=[field])
         if previous:
-            User.avatar.field.storage.delete(previous)
+            storage.delete(previous)
         return Response(self.get_serializer(user).data)
+
+    def describe_book(self, document, can_open):
+        # Whoever knows the id of a document can open it, and the link to the cover includes it
+        is_shared = document.pk in can_open
+        return {
+            'id': str(document.pk) if is_shared else None,
+            'name': document.name,
+            'author': document.author,
+            'cover_url': get_cover_link(document, self.request) if is_shared and document.cover else None,
+        }
+
+    def describe_pinned(self, person):
+        """The books on someone's profile. None for those who can't see them, without saying there are some"""
+        user, visibility = self.request.user, person.pinned_visibility
+        is_own = person == user
+        can_see = is_own or visibility == Audience.EVERYONE or (
+            visibility == Audience.FRIENDS and Friendship.friends_of(user).filter(pk=person.pk).exists()
+        )
+        books = []
+        if can_see:
+            # They may have lost the access to a book after pinning it
+            still_open = Document.objects.accessible_to(person)
+            can_open = set(Document.objects.accessible_to(user).values_list('pk', flat=True))
+            pinned = person.pinned_books.filter(document__in=still_open).select_related('document')
+            books = [self.describe_book(item.document, can_open) for item in pinned]
+        return Response({'books': books, **({'visibility': visibility} if is_own else {})})
+
+    @action(detail=True, url_path='pinned', url_name='pinned')
+    def person_pinned(self, request, pk=None):
+        return self.describe_pinned(self.get_object())
+
+    @action(detail=False, methods=['get', 'put'])
+    def pinned(self, request):
+        """The books on the user's own profile. PUT changes which ones, in order, and who sees them"""
+        user = request.user
+        if request.method == 'PUT':
+            serializer = PinnedBooksSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = serializer.validated_data
+            with transaction.atomic():
+                if 'documents' in data:
+                    ids = list(dict.fromkeys(data['documents']))
+                    if Document.objects.accessible_to(user).filter(pk__in=ids).count() != len(ids):
+                        raise serializers.ValidationError({'documents': 'Some of these books do not exist.'})
+                    user.pinned_books.all().delete()
+                    PinnedBook.objects.bulk_create(
+                        PinnedBook(user=user, document_id=pk, order=order) for order, pk in enumerate(ids)
+                    )
+                if 'visibility' in data:
+                    user.pinned_visibility = data['visibility']
+                    user.save(update_fields=['pinned_visibility'])
+        return self.describe_pinned(user)
 
     @action(detail=True)
     def reading(self, request, pk=None):
@@ -137,13 +202,8 @@ class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
             book_status = BookStatus.resolve(chosen, progress)
             if book_status not in (BookStatus.READING, BookStatus.FINISHED):
                 continue
-            # Whoever knows the id of a document can open it, and the link to the cover includes it
-            is_shared = document.pk in can_open
             books.append({
-                'id': str(document.pk) if is_shared else None,
-                'name': document.name,
-                'author': document.author,
-                'cover_url': get_cover_link(document, request) if is_shared and document.cover else None,
+                **self.describe_book(document, can_open),
                 'status': book_status,
                 'percentage': round(progress.progress_percentage) if progress else 0,
                 'last_at': max(item for item in (
@@ -265,12 +325,31 @@ class BibleChapterReadViewSet(viewsets.ViewSet):
     def list(self, request):
         return Response(request.user.bible_chapters_read.values_list('chapter_id', flat=True))
 
+    def get_plans(self, chapter_id):
+        """The plans of the user's groups with that chapter"""
+        if not is_chapter(chapter_id):
+            return []
+        book = chapter_id.split('.')[0]
+        plans = BiblePlan.objects.filter(group__in=self.request.user.reading_groups.all())
+        return [plan for plan in plans if book in plan.books]
+
+    @transaction.atomic
     def update(self, request, pk):
         request.user.bible_chapters_read.get_or_create(chapter_id=pk)
+        for plan in self.get_plans(pk):
+            plan.chapters_read.get_or_create(user=request.user, chapter_id=pk)
         return Response({'chapter_id': pk})
 
+    @transaction.atomic
     def destroy(self, request, pk):
-        request.user.bible_chapters_read.filter(chapter_id=pk).delete()
+        marks = BiblePlanChapter.objects.filter(user=request.user, chapter_id=pk, plan__in=self.get_plans(pk))
+        # Read before the plan, and again for it: only the second time is taken back
+        first_plan = marks.order_by('plan__created_at').select_related('plan').first()
+        read = request.user.bible_chapters_read.filter(chapter_id=pk)
+        if first_plan:
+            read = read.filter(read_at__gte=first_plan.plan.created_at)
+        read.delete()
+        marks.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 def get_today(value):
@@ -361,55 +440,72 @@ def describe_person(user, request):
     return {'id': user.pk, 'username': user.username, 'avatar': get_avatar_url(user, request)}
 
 class ActivityViewSet(viewsets.ViewSet):
-    """What friends and the people of the user's groups have been doing lately"""
+    """
+    What friends and the people of the user's groups have been doing lately.
+    With `?user=`, only what one of them, or the user, has done, from further back.
+    """
     permission_classes = [IsAuthenticated]
 
     DAYS = 14
+    PERSON_DAYS = 365
     SIZE = 40
 
     def list(self, request):
         user = request.user
-        people = Friendship.companions_of(user)
-        since = timezone.now() - timedelta(days=self.DAYS)
+        people, days = Friendship.companions_of(user), self.DAYS
+        if 'user' in request.query_params:
+            pk = serializers.IntegerField().run_validation(request.query_params['user'])
+            if pk != user.pk:
+                get_object_or_404(people, pk=pk)
+            people, days = User.objects.filter(pk=pk), self.PERSON_DAYS
+        since = timezone.now() - timedelta(days=days)
+        # No more than what fits in the answer
+        latest = lambda items, field='created_at': items.order_by(f'-{field}')[:self.SIZE]
         person = lambda item: describe_person(item.user, request)
         events = []
 
-        for day in DevotionalDay.objects.filter(user__in=people, created_at__gte=since).select_related('user'):
+        for day in latest(DevotionalDay.objects.filter(user__in=people, created_at__gte=since).select_related('user')):
             events.append({'type': 'devotional_day', 'user': person(day), 'created_at': day.created_at})
-        for chapter in BibleChapterRead.objects.filter(user__in=people, read_at__gte=since).select_related('user'):
+        for chapter in latest(BibleChapterRead.objects.filter(user__in=people, read_at__gte=since).select_related('user'), 'read_at'):
             events.append({'type': 'chapter', 'user': person(chapter), 'created_at': chapter.read_at, 'chapter_id': chapter.chapter_id})
         visible = BookHighlight.objects.visible_to(user)
-        for highlight in visible.filter(user__in=people, created_at__gte=since).select_related('user'):
+        for highlight in latest(visible.filter(user__in=people, created_at__gte=since).select_related('user')):
             events.append({
                 'type': 'highlight', 'user': person(highlight), 'created_at': highlight.created_at,
                 'id': highlight.id, 'document_id': highlight.document_id, 'document_title': highlight.document_title,
                 'text': highlight.highlighted_text, 'color': highlight.color,
             })
         notes = BookHighlightComment.objects.filter(highlight__in=visible, user__in=people, created_at__gte=since)
-        for note in notes.select_related('user', 'highlight'):
+        for note in latest(notes.select_related('user', 'highlight')):
             events.append({
                 'type': 'note', 'user': person(note), 'created_at': note.created_at, 'id': note.highlight_id,
                 'document_id': note.highlight.document_id, 'document_title': note.highlight.document_title,
                 'text': note.text, 'has_audio': bool(note.audio),
             })
         bible_visible = BibleHighlight.objects.visible_to(user)
-        for highlight in bible_visible.filter(user__in=people, created_at__gte=since).select_related('user'):
+        for highlight in latest(bible_visible.filter(user__in=people, created_at__gte=since).select_related('user')):
             events.append({
                 'type': 'bible_highlight', 'user': person(highlight), 'created_at': highlight.created_at, 'id': str(highlight.id),
                 'bible_id': highlight.bible_id, 'chapter_id': highlight.chapter_id, 'reference': highlight.reference,
                 'text': highlight.text, 'color': highlight.color,
             })
         bible_notes = BibleHighlightComment.objects.filter(highlight__in=bible_visible, user__in=people, created_at__gte=since)
-        for note in bible_notes.select_related('user', 'highlight'):
+        for note in latest(bible_notes.select_related('user', 'highlight')):
             events.append({
                 'type': 'bible_note', 'user': person(note), 'created_at': note.created_at, 'id': str(note.highlight_id),
                 'bible_id': note.highlight.bible_id, 'chapter_id': note.highlight.chapter_id,
                 'reference': note.highlight.reference, 'text': note.text, 'has_audio': bool(note.audio),
             })
         for kind, model in (('devotional', Devotional), ('blog', Blog)):
-            for writing in model.objects.filter(user__in=people, created_at__gte=since).select_related('user'):
+            for writing in latest(model.objects.filter(user__in=people, created_at__gte=since).select_related('user')):
                 events.append({'type': kind, 'user': person(writing), 'created_at': writing.created_at, 'id': writing.id, 'text': writing.title})
-        for prayer in PrayerRequest.objects.filter(user__in=people, created_at__gte=since).select_related('user'):
+        posts = Post.objects.visible_to(user).filter(user__in=people, created_at__gte=since)
+        for post in latest(posts.select_related('user')):
+            events.append({
+                'type': 'post', 'user': person(post), 'created_at': post.created_at, 'id': str(post.pk),
+                'text': post.content, 'visibility': post.visibility,
+            })
+        for prayer in latest(PrayerRequest.objects.visible_to(user).filter(user__in=people, created_at__gte=since).select_related('user')):
             events.append({'type': 'prayer', 'user': person(prayer), 'created_at': prayer.created_at, 'text': prayer.title})
 
         events.sort(key=lambda event: event['created_at'], reverse=True)
@@ -417,13 +513,15 @@ class ActivityViewSet(viewsets.ViewSet):
 
 class NotificationViewSet(viewsets.ViewSet):
     """
-    What others did for the user lately: friend requests, reminders and notes on their highlights.
+    What others did for the user lately: friend requests, reminders, notes on their highlights,
+    the meetings of their groups and the answers to what they prayed for.
     Whether they were seen is kept by each device.
     """
     permission_classes = [IsAuthenticated]
 
     DAYS = 30
     SIZE = 30
+    MEETING_REMINDER = Meeting.REMINDER
 
     def list(self, request):
         user = request.user
@@ -448,6 +546,27 @@ class NotificationViewSet(viewsets.ViewSet):
                 'type': 'bible_note', 'user': person(note), 'created_at': note.created_at, 'id': str(note.highlight_id),
                 'bible_id': note.highlight.bible_id, 'chapter_id': note.highlight.chapter_id,
                 'reference': note.highlight.reference, 'text': note.text, 'has_audio': bool(note.audio),
+            })
+
+        now = timezone.now()
+        meetings = Meeting.objects.filter(group__in=user.reading_groups.all(), starts_at__gte=now).exclude(group__owner=user)
+        for meeting in meetings.select_related('group__owner'):
+            details = {
+                'user': person(meeting.group, 'owner'), 'id': str(meeting.pk), 'group_id': str(meeting.group_id),
+                'group_name': meeting.group.name, 'starts_at': meeting.starts_at,
+            }
+            if meeting.announced_at >= since:
+                items.append({'type': 'meeting', 'created_at': meeting.announced_at, **details})
+            reminder_at = meeting.starts_at - self.MEETING_REMINDER
+            if meeting.announced_at < reminder_at <= now:
+                items.append({'type': 'meeting_soon', 'created_at': reminder_at, **details})
+        answered = PrayerRequest.objects.visible_to(user).filter(
+            pk__in=user.prayers_given.all(), is_answered=True, answered_at__gte=since
+        ).exclude(user=user)
+        for prayer in answered.select_related('user'):
+            items.append({
+                'type': 'prayer_answered', 'user': person(prayer), 'created_at': prayer.answered_at, 'id': str(prayer.pk),
+                'group_id': prayer.group_id and str(prayer.group_id), 'text': prayer.title,
             })
 
         # On the user's texts, and what others answered after the user commented
@@ -537,9 +656,12 @@ class StudyMaterialViewSet(viewsets.ModelViewSet):
         serializer.save(user=self.request.user)
 
 class PrayerRequestViewSet(viewsets.ModelViewSet):
-    queryset = PrayerRequest.objects.select_related('user').prefetch_related('prayed_by')
+    queryset = PrayerRequest.objects.select_related('user', 'group').prefetch_related('prayed_by')
     serializer_class = PrayerRequestSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
+    
+    def get_queryset(self):
+        return super().get_queryset().visible_to(self.request.user)
     
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -562,6 +684,9 @@ class PostViewSet(viewsets.ModelViewSet):
     serializer_class = PostSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
     
+    def get_queryset(self):
+        return Post.objects.visible_to(self.request.user)
+    
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
     
@@ -579,6 +704,9 @@ class CommentViewSet(viewsets.ModelViewSet):
     queryset = Comment.objects.all()
     serializer_class = CommentSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsCommentOwnerOrReadOnly]
+    
+    def get_queryset(self):
+        return Comment.objects.filter(Q(post=None) | Q(post__in=Post.objects.visible_to(self.request.user)))
     
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -644,6 +772,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     details['name'] = epub.title[:255]
                 if epub.author and not serializer.validated_data.get('author'):
                     details['author'] = epub.author[:255]
+                if epub.description and not serializer.validated_data.get('description'):
+                    details['description'] = epub.description
                 if epub.cover:
                     details['cover'] = ContentFile(epub.cover, name=f'{uuid.uuid4().hex}.jpg')
             
@@ -802,6 +932,29 @@ class ShelfViewSet(viewsets.ModelViewSet):
         shelf = self.get_object()
         shelf.books.remove(self.get_book(request))
         return Response(self.get_serializer(shelf).data)
+
+class BookmarkViewSet(
+    mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet
+):
+    """The user's own bookmarks. Marking the same place twice keeps the first one"""
+    serializer_class = BookmarkSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        bookmarks = self.request.user.bookmarks.all()
+        if self.action != 'list':
+            return bookmarks
+        # They may have left the group that shared the book
+        accessible = Document.objects.accessible_to(self.request.user)
+        return bookmarks.filter(Q(document=None) | Q(document__in=accessible))
+    
+    def perform_create(self, serializer):
+        data = dict(serializer.validated_data)
+        if data.get('document'):
+            place = {'document': data.pop('document'), 'chapter_number': data.pop('chapter_number', 0), 'position': data.pop('position', 0)}
+        else:
+            place = {'document': None, 'chapter_id': data.pop('chapter_id')}
+        serializer.instance, _ = Bookmark.objects.get_or_create(user=self.request.user, **place, defaults=data)
 
 class BookHighlightViewSet(viewsets.ModelViewSet):
     """ViewSet for managing book highlights (separate from Bible highlights)"""
@@ -964,6 +1117,67 @@ class ReadingGroupViewSet(viewsets.ModelViewSet):
                 {'user': p.user_id, 'document': p.document_id, 'percentage': p.progress_percentage} for p in progress
             ],
         })
+
+class MeetingViewSet(viewsets.ModelViewSet):
+    """
+    The meetings of the user's groups, or of the one in `?group=`: those to come and the latest ones.
+    Who leads the group manages them, and every member can answer their questions.
+    """
+    serializer_class = MeetingSerializer
+    permission_classes = [IsAuthenticated]
+    
+    PAST_DAYS = 60
+    
+    def get_queryset(self):
+        meetings = Meeting.objects.filter(group__in=self.request.user.reading_groups.all()).select_related('group')
+        if self.action != 'list':
+            return meetings
+        if 'group' in self.request.query_params:
+            meetings = meetings.filter(group=serializers.UUIDField().run_validation(self.request.query_params['group']))
+        return meetings.filter(starts_at__gte=timezone.now() - timedelta(days=self.PAST_DAYS)).prefetch_related(
+            'group__members', 'questions__answers__user', 'questions__meeting__group__members'
+        )
+    
+    def check_object_permissions(self, request, meeting):
+        super().check_object_permissions(request, meeting)
+        if self.action in ('update', 'partial_update', 'destroy') and meeting.group.owner_id != request.user.pk:
+            self.permission_denied(request, message=IsOwnerOrReadOnly.message)
+    
+    def perform_update(self, serializer):
+        serializer.save()
+        # Not the questions that were loaded before the change
+        serializer.instance = self.get_queryset().get(pk=serializer.instance.pk)
+    
+    @action(detail=True, methods=['put'])
+    def answer(self, request, pk=None):
+        """The user's answer to a question. Without text, takes it off"""
+        meeting = self.get_object()
+        question = get_object_or_404(
+            meeting.questions, pk=serializers.UUIDField().run_validation(request.data.get('question'))
+        )
+        if not str(request.data.get('text') or '').strip():
+            question.answers.filter(user=request.user).delete()
+        else:
+            serializer = MeetingAnswerSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            question.answers.update_or_create(user=request.user, defaults=serializer.validated_data)
+        return Response(self.get_serializer(meeting).data)
+
+class BiblePlanViewSet(viewsets.ModelViewSet):
+    """
+    The Bible reading plans of the user's groups, one for each. Who leads the group manages it.
+    Chapters are marked in `/bible-chapters/`, which counts them in the plans too.
+    """
+    serializer_class = BiblePlanSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        return BiblePlan.objects.filter(group__in=self.request.user.reading_groups.all()).select_related('group')
+    
+    def check_object_permissions(self, request, plan):
+        super().check_object_permissions(request, plan)
+        if request.method not in SAFE_METHODS and plan.group.owner_id != request.user.pk:
+            self.permission_denied(request, message=IsOwnerOrReadOnly.message)
 
 class ReadingPlanViewSet(
     mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet

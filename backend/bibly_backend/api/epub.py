@@ -4,18 +4,22 @@ Title, author and cover of an EPUB.
 People upload these files, so nothing in them is trusted: sizes are limited, and the cover is always
 drawn again as a small JPEG instead of keeping the original file.
 """
+import html
 import io
 import posixpath
+import re
 import zipfile
 from dataclasses import dataclass
 from urllib.parse import unquote
 from xml.etree import ElementTree
 
+from django.utils.html import strip_tags
 from PIL import Image
 
 MAX_XML_BYTES = 5 * 1024 * 1024
 MAX_COVER_BYTES = 20 * 1024 * 1024
 MAX_COVER_PIXELS = 40_000_000
+MAX_DESCRIPTION_LENGTH = 5000
 COVER_SIZE = (480, 720)
 COVER_FORMATS = ['JPEG', 'PNG', 'GIF', 'WEBP']
 MAX_TEXT_BYTES = 40 * 1024 * 1024
@@ -34,6 +38,7 @@ DC = '{http://purl.org/dc/elements/1.1/}'
 class EpubDetails:
     title: str = ''
     author: str = ''
+    description: str = ''
     cover: bytes | None = None  # JPEG
 
 def read_epub(file):
@@ -47,6 +52,7 @@ def read_epub(file):
             package = ElementTree.fromstring(read_entry(book, package_path, MAX_XML_BYTES))
             details.title = get_text(package.find(f'.//{DC}title'))
             details.author = ', '.join(filter(None, map(get_text, package.findall(f'.//{DC}creator'))))
+            details.description = get_description(package.find(f'.//{DC}description'))
             cover_path = find_cover(package, package_path)
             if cover_path:
                 details.cover = draw_cover(read_entry(book, cover_path, MAX_COVER_BYTES))
@@ -84,6 +90,14 @@ def read_entry(book, path, limit):
 
 def get_text(element):
     return ' '.join(''.join(element.itertext()).split()) if element is not None else ''
+
+def get_description(element):
+    """Many books write it in HTML. Only its words are kept, with a line for each paragraph"""
+    if element is None:
+        return ''
+    text = re.sub(r'(?i)<br\s*/?>|</p>|</div>', '\n', ''.join(element.itertext()))
+    lines = [' '.join(line.split()) for line in html.unescape(strip_tags(text)).splitlines()]
+    return '\n'.join(filter(None, lines))[:MAX_DESCRIPTION_LENGTH]
 
 def find_cover(package, package_path):
     items = [item for item in package.iter(f'{OPF}item') if item.get('href')]

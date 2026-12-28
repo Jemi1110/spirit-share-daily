@@ -47,6 +47,18 @@ const readPosition = (): Position | null => {
   };
 };
 
+const MAX_TEXT_LENGTH = 200;
+
+/** The words at the reading line, to recognize the place later */
+const readText = (chapter: number) => {
+  const blocks = getChapterElement(chapter)?.querySelectorAll<HTMLElement>('p, li, blockquote, h1, h2, h3, h4, h5, h6') || [];
+  for (const block of blocks) {
+    const text = block.textContent?.replace(/\s+/g, ' ').trim();
+    if (text && block.getBoundingClientRect().bottom > READING_LINE) return text.slice(0, MAX_TEXT_LENGTH);
+  }
+  return '';
+};
+
 const scrollToPosition = ({ chapter, fraction }: Position) => {
   const element = getChapterElement(chapter);
   if (!element) return;
@@ -76,10 +88,12 @@ interface Options {
   layoutKey: string;
   /** Opened to look at one note: the saved place stays as it was until the reader picks a chapter */
   isVisiting: boolean;
+  /** Opened from a bookmark: starts there instead of at the saved place */
+  bookmark: { chapter: number; position: number } | null;
 }
 
 /** Tracks the place in the book, saves it, and goes back to it the next time */
-export const useReadingPosition = ({ documentId, chapters, sameChapter, isComplete, layoutKey, isVisiting }: Options) => {
+export const useReadingPosition = ({ documentId, chapters, sameChapter, isComplete, layoutKey, isVisiting, bookmark }: Options) => {
   const positionRef = useRef<Position>({ chapter: 1, fraction: 0 });
   // Only what the page shows: the exact place stays in the ref, so scrolling doesn't draw the reader again
   const [shown, setShown] = useState({ chapter: 1, percent: 0 });
@@ -145,14 +159,15 @@ export const useReadingPosition = ({ documentId, chapters, sameChapter, isComple
   // Go back to the saved place as soon as its chapter is on the page
   useEffect(() => {
     if (!isReading || isRestored || saved === undefined || chapters.length === 0) return;
-    const place = saved && { ...saved, chapter: sameChapter[saved.chapter] ?? saved.chapter };
+    const start = bookmark ? { chapter: bookmark.chapter, fraction: bookmark.position / POSITION_SCALE } : saved;
+    const place = start && { ...start, chapter: sameChapter[start.chapter] ?? start.chapter };
     const isLoaded = place && chapters.some(chapter => chapter.order === place.chapter);
-    if (saved && !isLoaded && !isComplete) return;
+    if (start && !isLoaded && !isComplete) return;
 
     const hasStartedReading = window.scrollY > READING_LINE;
     if (isLoaded && !hasStartedReading) moveTo(place);
     setIsRestored(true);
-  }, [chapters, isComplete, isReading, isRestored, moveTo, sameChapter, saved]);
+  }, [bookmark, chapters, isComplete, isReading, isRestored, moveTo, sameChapter, saved]);
 
   const lastChapter = chapters[chapters.length - 1]?.order ?? 1;
   useEffect(() => {
@@ -208,7 +223,14 @@ export const useReadingPosition = ({ documentId, chapters, sameChapter, isComple
     setIsReading(true);
   }, [moveTo]);
 
+  /** Where the reader is now, to save a bookmark */
+  const getPlace = useCallback(() => {
+    const { chapter, fraction } = readPosition() || positionRef.current;
+    return { chapter, position: Math.round(fraction * POSITION_SCALE), text: readText(chapter) };
+  }, []);
+
   return {
+    getPlace,
     currentChapter: shown.chapter,
     percent: isComplete ? shown.percent : undefined,
     goToChapter,

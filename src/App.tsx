@@ -7,9 +7,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import Feed from "./pages/Feed";
 import Library from "./pages/Library";
 import BibleReader, { BibleStart } from "./pages/BibleReader";
+import BookDetail from "./pages/BookDetail";
 import Stats from "./pages/Stats";
 import Friends from "./pages/Friends";
 import Community from "./pages/Community";
@@ -71,10 +74,13 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/auth" element={<Auth />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/feed" element={<Feed />} />
             <Route path="/bible" element={<Library />} />
             <Route path="/bible/read" element={<BibleStart />} />
             <Route path="/bible/read/:bibleId/:chapterId" element={<BibleReader />} />
+            <Route path="/books/:bookId" element={<BookDetail />} />
             <Route path="/stats" element={<RequireLogin><Stats /></RequireLogin>} />
             <Route path="/friends" element={<RequireLogin><Friends /></RequireLogin>} />
             <Route path="/people/:userId" element={<RequireLogin><PersonProfile /></RequireLogin>} />

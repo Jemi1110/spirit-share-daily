@@ -9,11 +9,13 @@ import { NoteMarkers } from '@/components/reader/NoteMarkers';
 import { ReaderNav, type ReaderPanel } from '@/components/reader/ReaderNav';
 import { IndexPanel, NotesPanel, ReadersPanel, SettingsPanel } from '@/components/reader/ReaderPanels';
 import { SelectionMenu } from '@/components/reader/SelectionMenu';
+import { getChapterTitle } from '@/components/reader/chapterTitle';
 import type { HighlightColor } from '@/components/reader/colors';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useAudience } from '@/hooks/useAudience';
 import { useBook } from '@/hooks/useBook';
+import { useBookmarks } from '@/hooks/useBookmarks';
 import { parseCommentText, useBookHighlights, type Highlight } from '@/hooks/useBookHighlights';
 import { useGroups } from '@/hooks/useGroups';
 import { useHighlightPositions } from '@/hooks/useHighlightPositions';
@@ -41,11 +43,20 @@ const LOAD_PROBLEMS = {
   error: 'No se pudo abrir el libro. Revisa tu conexión e inténtalo otra vez.',
 };
 
+/** The place in a link to a bookmark */
+const parseBookmark = (params: URLSearchParams) => {
+  const chapter = Number(params.get('capitulo') || NaN);
+  const position = Number(params.get('posicion') || 0);
+  if (!Number.isInteger(chapter) || !(position >= 0 && position <= 1000)) return null;
+  return { chapter, position };
+};
+
 const newId = () => `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 
 const CollaborativeReader = () => {
   const { documentId } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [bookmark] = useState(() => parseBookmark(searchParams));
   const linkedNoteId = searchParams.get('nota');
   const isDesktop = useIsDesktop();
   const bookRef = useRef<HTMLDivElement>(null);
@@ -85,14 +96,42 @@ const CollaborativeReader = () => {
   )), [highlights, settings.notes, currentUserId]);
   const activeHighlight = visibleHighlights.find(highlight => highlight.id === activeId);
 
-  const { currentChapter, percent, goToChapter } = useReadingPosition({
+  const { currentChapter, percent, goToChapter, getPlace } = useReadingPosition({
     documentId,
     chapters,
     sameChapter,
     isComplete,
     layoutKey: `${settings.font}-${settings.fontSize}-${settings.justify}`,
     isVisiting: !!linkedNoteId,
+    bookmark,
   });
+  // Reloading the page goes to where they were reading, not back to the bookmark
+  useEffect(() => {
+    if (bookmark) setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only when the book opens
+  }, []);
+  const bookmarks = useBookmarks();
+  const saveBookmark = () => {
+    if (!documentId || bookmarks.create.isPending) return;
+    if (!getToken()) {
+      toast.error('Inicia sesión para guardar marcadores');
+      return;
+    }
+    const { chapter: order, position, text } = getPlace();
+    const chapter = chapters.find(item => item.order === order);
+    bookmarks.create.mutate({
+      document: documentId,
+      chapter_number: order,
+      position,
+      label: (chapter ? getChapterTitle(chapter) : `Capítulo ${order}`).slice(0, 300),
+      text,
+    }, {
+      onSuccess: ({ id }) => toast.success('Marcador guardado', {
+        description: 'Está en tu biblioteca, en «Marcadores».',
+        action: { label: 'Deshacer', onClick: () => bookmarks.remove.mutate(id) },
+      }),
+    });
+  };
   useTrackReadingTime(book.status === 'ready');
   const { data: plans } = usePlans();
   const bookPlans = plans?.filter(plan => plan.document === documentId) || [];
@@ -256,6 +295,7 @@ const CollaborativeReader = () => {
       <ReaderNav
         openPanel={openPanel}
         onOpenPanel={setOpenPanel}
+        onBookmark={saveBookmark}
         chapter={chapters.find(({ order }) => order === currentChapter)?.number ?? 1}
         totalChapters={totalChapters}
         percent={percent}

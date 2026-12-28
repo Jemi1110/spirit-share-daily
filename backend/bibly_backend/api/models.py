@@ -2,18 +2,29 @@ import secrets
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator, RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.contrib.auth.models import AbstractUser
+from django.utils import timezone
 import uuid
 
 from .bible_books import BOOK_CHOICES, CHAPTER_COUNTS
+
+class Audience(models.TextChoices):
+    """Who can see something people put on their profile"""
+    EVERYONE = 'everyone', 'Everyone'
+    FRIENDS = 'friends', 'Only friends'
+    PRIVATE = 'private', 'Only me'
 
 class User(AbstractUser):
     """Extended User model"""
     bio = models.TextField(max_length=500, blank=True)
     avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
+    banner = models.ImageField(upload_to='banners/', blank=True)  # The wide picture behind the photo
+    favorite_author = models.CharField(max_length=120, blank=True)
+    pinned_visibility = models.CharField(max_length=10, choices=Audience.choices, default=Audience.FRIENDS)
     daily_goal_minutes = models.PositiveSmallIntegerField(default=10)
+    email_notices = models.BooleanField(default=True)  # Emails about the meetings of their groups
     followers = models.ManyToManyField('self', symmetrical=False, related_name='following', blank=True)
     
     USERNAME_FIELD = 'email'  # Use email for authentication
@@ -272,22 +283,132 @@ class ReadingGroup(models.Model):
         self.invite_code = new_invite_code()
         self.save(update_fields=['invite_code'])
 
+class Meeting(models.Model):
+    """When a reading group gets together, what to read before and what to think about"""
+    REMINDER = timedelta(days=1)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    group = models.ForeignKey(ReadingGroup, on_delete=models.CASCADE, related_name='meetings')
+    starts_at = models.DateTimeField()
+    place = models.CharField(max_length=300, blank=True)  # An address, or the link of a video call
+    reading = models.CharField(max_length=200, blank=True)
+    announced_at = models.DateTimeField(default=timezone.now)  # When its time or place last changed
+    time_zone = models.CharField(max_length=64, blank=True)  # Of who leads, to write the time in the emails
+    # The `announced_at` that was already emailed, so a new time or place is emailed again
+    emailed_for = models.DateTimeField(null=True, editable=False)
+    reminded_for = models.DateTimeField(null=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['starts_at']
+
+    def __str__(self):
+        return f'{self.group} - {self.starts_at}'
+
+class MeetingQuestion(models.Model):
+    MAX_QUESTIONS = 10
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='questions')
+    text = models.CharField(max_length=300)
+    order = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ['order']
+
+    def __str__(self):
+        return self.text
+
+class MeetingAnswer(models.Model):
+    """What a member thinks before the meeting. Only for who leads the group, unless it's shared"""
+    question = models.ForeignKey(MeetingQuestion, on_delete=models.CASCADE, related_name='answers')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='meeting_answers')
+    text = models.TextField(max_length=2000)
+    is_shared = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+        constraints = [models.UniqueConstraint(fields=['question', 'user'], name='one_answer_per_question')]
+
+    def __str__(self):
+        return f'{self.user} - {self.question}'
+
+class BiblePlan(models.Model):
+    """Some books of the Bible that a group reads between two dates, some chapters every day"""
+    group = models.OneToOneField(ReadingGroup, on_delete=models.CASCADE, related_name='bible_plan')
+    books = models.JSONField()  # In the order they're read, like ["MAT", "MRK"]
+    start_date = models.DateField()
+    end_date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['end_date']
+
+    def __str__(self):
+        return f'{self.group} - {self.end_date}'
+
+class BiblePlanChapter(models.Model):
+    """A chapter someone has read for a plan. Apart from BibleChapterRead, so what was read before can be read again"""
+    plan = models.ForeignKey(BiblePlan, on_delete=models.CASCADE, related_name='chapters_read')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='plan_chapters_read')
+    chapter_id = models.CharField(max_length=10)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['plan', 'user', 'chapter_id'], name='plan_chapter_once')]
+
+    def __str__(self):
+        return f'{self.user} - {self.chapter_id}'
+
+class PrayerRequestQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        shared = models.Q(visibility=Audience.EVERYONE)
+        if not user.is_authenticated:
+            return self.filter(shared)
+        return self.filter(
+            shared | models.Q(user=user)
+            | models.Q(visibility=Audience.FRIENDS, user__in=Friendship.friends_of(user))
+            # What someone asked a group for goes with them when they leave it
+            | models.Q(visibility=PrayerRequest.GROUP, pk__in=PrayerRequest.objects.filter(
+                group__in=user.reading_groups.all(), group__members=models.F('user')
+            ))
+        )
+
 class PrayerRequest(models.Model):
     """Prayer requests"""
+    GROUP = 'group'
+    VISIBILITY_CHOICES = [*Audience.choices, (GROUP, 'One group')]
+    
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     title = models.CharField(max_length=200)
     description = models.TextField()
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='prayer_requests', null=True, blank=True)
     prayed_by = models.ManyToManyField(User, related_name='prayers_given', blank=True)
+    visibility = models.CharField(max_length=10, choices=VISIBILITY_CHOICES, default=Audience.EVERYONE)
+    # If the group is deleted, only who asked keeps seeing it
+    group = models.ForeignKey(
+        ReadingGroup, on_delete=models.SET_NULL, related_name='prayer_requests', null=True, blank=True
+    )
     is_answered = models.BooleanField(default=False)
     answered_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    
+    objects = PrayerRequestQuerySet.as_manager()
     
     class Meta:
         ordering = ['-created_at']
     
     def __str__(self):
         return self.title
+
+class PostQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        shared = models.Q(visibility=Audience.EVERYONE)
+        if not user.is_authenticated:
+            return self.filter(shared)
+        return self.filter(
+            shared | models.Q(user=user) | models.Q(visibility=Audience.FRIENDS, user__in=Friendship.friends_of(user))
+        )
 
 class Post(models.Model):
     """Social media posts"""
@@ -298,7 +419,10 @@ class Post(models.Model):
     audio = models.FileField(upload_to='posts/audio/', null=True, blank=True)
     video = models.FileField(upload_to='posts/video/', null=True, blank=True)
     likes = models.ManyToManyField(User, related_name='liked_posts', blank=True)
+    visibility = models.CharField(max_length=10, choices=Audience.choices, default=Audience.EVERYONE)
     created_at = models.DateTimeField(auto_now_add=True)
+    
+    objects = PostQuerySet.as_manager()
     
     class Meta:
         ordering = ['-created_at']
@@ -655,6 +779,52 @@ class Shelf(models.Model):
     
     def __str__(self):
         return self.name
+
+class PinnedBook(models.Model):
+    """A book someone shows on their profile. `User.pinned_visibility` says to whom"""
+    MAX_BOOKS = 5
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='pinned_books')
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='pinned_by')
+    order = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ['order']
+        constraints = [models.UniqueConstraint(fields=['user', 'document'], name='pinned_once')]
+
+    def __str__(self):
+        return f'{self.user} - {self.document}'
+
+class Bookmark(models.Model):
+    """A place someone wants to go back to, in a book or in a chapter of the Bible. Nobody else sees it"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='bookmarks')
+    # In a book. The position goes from 0 to 1000, like the one in ReadingProgress
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='bookmarks', null=True, blank=True)
+    chapter_number = models.PositiveIntegerField(default=0)
+    position = models.PositiveSmallIntegerField(default=0, validators=[MaxValueValidator(1000)])
+    # In the Bible
+    bible_id = models.CharField(max_length=100, blank=True)
+    chapter_id = models.CharField(max_length=100, blank=True)  # Like "GEN.1", the same in every version
+    label = models.CharField(max_length=300)  # The title of the chapter, or "Juan 3"
+    text = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'document', 'chapter_number', 'position'],
+                condition=models.Q(document__isnull=False), name='one_bookmark_per_place',
+            ),
+            models.UniqueConstraint(
+                fields=['user', 'chapter_id'],
+                condition=models.Q(document__isnull=True), name='one_bookmark_per_bible_chapter',
+            ),
+        ]
+    
+    def __str__(self):
+        return f'{self.user} - {self.label}'
 
 class ReadingDay(models.Model):
     """How long someone read on a day. The date is the reader's, not the server's."""

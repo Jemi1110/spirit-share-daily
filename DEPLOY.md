@@ -91,6 +91,28 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 Las migraciones se aplican solas al arrancar. Las cuentas y los archivos se mantienen.
 
+## Avisos por correo
+
+La app avisa por correo a los miembros de un grupo cuando hay una reunión nueva o cambia de hora o lugar, y se la recuerda el día antes. Cada quien puede apagarlo en **Editar perfil**. También envía el enlace de «Olvidé mi contraseña». Sin estos datos la app funciona igual, pero no envía correos ni se puede recuperar la contraseña.
+
+Copia los datos SMTP de tu proveedor (Brevo, por ejemplo) en el `.env`, o en las variables de entorno de Dokploy. **Nunca en GitHub**: quien vea la contraseña puede enviar correos en tu nombre.
+
+| Variable | Qué poner |
+|---|---|
+| `EMAIL_HOST` | Servidor SMTP |
+| `EMAIL_PORT` | Puerto, normalmente `587` |
+| `EMAIL_HOST_USER` | Iniciar sesión |
+| `EMAIL_HOST_PASSWORD` | Contraseña o clave SMTP |
+| `EMAIL_FROM` | El remitente, verificado en el proveedor: `Strahan <avisos@tudominio.com>` |
+
+Vuelve a desplegar y comprueba que llega un correo, desde la terminal del servicio `backend`:
+
+```bash
+python manage.py sendtestemail tu-correo@ejemplo.com
+```
+
+El servicio `notices` revisa cada cinco minutos si hay algo que enviar. Si no llegan, mira su log.
+
 ## Copias de seguridad
 
 Todo lo importante está en el volumen `strahan-data`. Esto guarda una copia con fecha en `~/backups`:
@@ -110,7 +132,7 @@ Para hacerlo cada noche, agrégalo con `crontab -e`. Y de vez en cuando baja una
 El panel ya ocupa los puertos 80 y 443 con su propio proxy y saca él mismo el certificado HTTPS. Por eso, si usas `docker-compose.prod.yml`, falla con *«Bind for 0.0.0.0:80 failed: port is already allocated»*. Usa `docker-compose.panel.yml`, que no pide puertos al servidor:
 
 1. Crea la app como **Docker Compose** desde el repositorio y pon como archivo `docker-compose.panel.yml`.
-2. En sus variables de entorno pon `BIBLE_API_KEY`, `DOMAIN` y `DJANGO_SECRET_KEY` (igual que en el paso 3).
+2. En sus variables de entorno pon `BIBLE_API_KEY`, `DOMAIN` y `DJANGO_SECRET_KEY` (igual que en el paso 3). Para los correos, también las de [Avisos por correo](#avisos-por-correo).
 3. En **Domains**, agrega tu dominio para el servicio `web`, puerto `80`, con HTTPS activado.
 4. Despliega.
 

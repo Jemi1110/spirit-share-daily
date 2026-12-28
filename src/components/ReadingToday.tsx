@@ -1,9 +1,11 @@
 import { subDays } from 'date-fns';
 import { ArrowRight, Check } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useBiblePlans } from '@/hooks/useBiblePlans';
 import { usePlans } from '@/hooks/usePlans';
 import { useChangeGoal, useReadingSummary } from '@/hooks/useReadingTime';
 import { cn } from '@/lib/utils';
+import { formatChapters, getPlanDay, getPlanName } from '@/utils/biblePlan';
 import { getToday, getTodayTarget, toDateString } from '@/utils/readingPlan';
 
 const GOALS = [5, 10, 15, 20, 30, 45, 60];
@@ -86,15 +88,38 @@ export const ReadingToday = () => {
   );
 };
 
-/** What the plans to finish a book ask for today. Nothing when there are none */
+/** What the plans to finish a book, or to read the Bible with a group, ask for today. Nothing when there are none */
 export const ReadingPlans = () => {
   const { data: plans = [] } = usePlans();
-  if (plans.length === 0) return null;
+  const { data: biblePlans = [] } = useBiblePlans();
+  // Those to come and those already finished are only in the group
+  const current = biblePlans.map(plan => ({ plan, ...getPlanDay(plan) })).filter(({ plan, day, total }) => day >= 1 && plan.read.length < total);
+  if (plans.length === 0 && current.length === 0) return null;
 
   return (
     <section aria-labelledby="reading-plans" className="surface">
       <h2 id="reading-plans" className="font-medium">Tus planes</h2>
       <ul className="-mx-3 mt-2">
+        {current.map(({ plan, today, pending }) => {
+          const left = today.filter(id => !plan.read.includes(id));
+          const next = left.length > 0 ? left : pending;
+          return (
+            <li key={`bible-${plan.id}`}>
+              <Link
+                to={`/groups/${plan.group}#plan`}
+                className="flex items-center justify-between gap-4 rounded-2xl px-3 py-2.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{getPlanName(plan.books)}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{plan.group_name}</span>
+                </span>
+                <span className={cn('max-w-[60%] shrink-0 truncate rounded-full px-2.5 py-1 text-xs font-medium', next.length === 0 ? 'bg-brand text-ink' : 'bg-muted')}>
+                  {next.length === 0 ? 'Al día' : `${left.length > 0 ? 'Hoy' : 'Pendiente'}: ${formatChapters(left.length > 0 ? left : pending.slice(0, 1))}`}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
         {plans.map(plan => {
           const target = getTodayTarget(plan);
           const isUpToDate = plan.progress >= target;

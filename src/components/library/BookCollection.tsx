@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { LayoutGrid, Library, List, Pencil, Search, Trash2, Users } from 'lucide-react';
+import { subDays } from 'date-fns';
+import { History, LayoutGrid, Library, List, Pencil, Search, Trash2, Upload, Users } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { EmptyState } from '@/components/EmptyState';
 import { LibraryShelf } from '@/components/LibraryShelf';
@@ -15,6 +16,7 @@ import { matches, SORTS, sortBooks, type LibraryDocument, type Sort } from '@/ut
 
 const SORT_KEY = 'library_sort';
 const VIEW_KEY = 'library_view';
+const RECENT_DAYS = 30;
 
 interface BookCollectionProps {
   documents: LibraryDocument[];
@@ -50,7 +52,18 @@ export const BookCollection = ({ documents, currentUserId, onOpen, onShare, onDe
   }
 
   const shared = currentUserId === undefined ? [] : documents.filter(document => document.owner.id !== currentUserId);
+  const uploaded = documents.filter(document => document.owner.id === currentUserId);
+  const recentSince = subDays(new Date(), RECENT_DAYS);
+  const opened = documents.filter(document => {
+    const lastRead = entries?.get(document.id)?.last_read_at;
+    return !!lastRead && new Date(lastRead) >= recentSince;
+  });
   const filters: LibraryFilter[] = [
+    ...(getToken() ? [
+      { id: 'recientes', name: 'Abiertos hace poco', picture: { icon: History, color: 'yellow' as const }, books: opened, isActivity: true },
+      { id: 'subidos', name: 'Subidos por ti', picture: { icon: Upload, color: 'green' as const }, books: uploaded, isActivity: true },
+    ] : []),
+    ...(shared.length > 0 ? [{ id: 'compartidos', name: 'De otras personas', picture: { icon: Users, color: 'purple' as const }, books: shared, isActivity: true }] : []),
     { id: '', name: 'Todos', picture: { icon: Library, color: 'orange' }, books: documents },
     ...(getToken() ? STATUSES.map(status => ({
       id: status.id,
@@ -58,17 +71,15 @@ export const BookCollection = ({ documents, currentUserId, onOpen, onShare, onDe
       picture: STATUS_PICTURES[status.id],
       books: documents.filter(document => !document.is_bible && entries?.get(document.id)?.status === status.id),
     })) : []),
-    ...(shared.length > 0 ? [{ id: 'compartidos', name: 'De otras personas', picture: { icon: Users, color: 'purple' as const }, books: shared }] : []),
     ...shelves.map(shelf => ({
       id: shelf.id,
       name: shelf.name,
       picture: getShelfPicture(shelf.icon),
       books: documents.filter(document => shelf.books.includes(document.id)),
-      isShelf: true,
     })),
   ];
   // A shelf that was deleted, or an old link, shows everything
-  const filter = filters.find(item => item.id === (searchParams.get('estante') || '')) || filters[0];
+  const filter = filters.find(item => item.id === searchParams.get('estante')) || filters.find(item => item.id === '')!;
   const shelf = shelves.find(item => item.id === filter.id);
   const shown = sortBooks(filter.books.filter(document => matches(document, search)), sort, entries);
 

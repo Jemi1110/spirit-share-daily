@@ -100,6 +100,16 @@ export const authAPI = {
     setToken(response.access);
     return response;
   },
+
+  /** Emails a link to choose a new password, if there is an account with that email */
+  requestPasswordReset: (email: string) =>
+    apiCall('/auth/password-reset/', { method: 'POST', body: JSON.stringify({ email }) }),
+
+  /** `uid` and `token` come in the link. 410 if it no longer works, 400 if the password is too weak */
+  resetPassword: async (data: { uid: string; token: string; password: string }) => {
+    await apiCall('/auth/password-reset/confirm/', { method: 'POST', body: JSON.stringify(data) });
+    removeToken(); // The new password signed out every device
+  },
   
   logout: () => {
     removeToken();
@@ -177,6 +187,16 @@ export const groupAPI = {
     apiCall(`/groups/${id}/remove_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
 };
 
+export const meetingAPI = {
+  /** Without a group, those of all the user's groups */
+  getAll: (group?: string) => apiCall(`/meetings/${group ? `?group=${group}` : ''}`, { method: 'GET' }),
+  create: (data: object) => apiCall('/meetings/', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: object) => apiCall(`/meetings/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) => apiCall(`/meetings/${id}/`, { method: 'DELETE' }),
+  answer: (id: string, data: { question: string; text: string; is_shared: boolean }) =>
+    apiCall(`/meetings/${id}/answer/`, { method: 'PUT', body: JSON.stringify(data) }),
+};
+
 // Reading plans endpoints
 export const planAPI = {
   getAll: () => apiCall('/plans/', { method: 'GET' }),
@@ -186,7 +206,15 @@ export const planAPI = {
   delete: (id: number) => apiCall(`/plans/${id}/`, { method: 'DELETE' }),
 };
 
-// The chapters of the Bible the user has read
+// The Bible reading plans of the user's groups
+export const biblePlanAPI = {
+  getAll: () => apiCall('/bible-plans/', { method: 'GET' }),
+  create: (data: object) => apiCall('/bible-plans/', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: number, data: object) => apiCall(`/bible-plans/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: number) => apiCall(`/bible-plans/${id}/`, { method: 'DELETE' }),
+};
+
+// The chapters of the Bible the user has read. Marking one counts in the plans of their groups
 export const bibleChapterAPI = {
   getAll: () => apiCall('/bible-chapters/', { method: 'GET' }),
   markRead: (chapterId: string) => apiCall(`/bible-chapters/${chapterId}/`, { method: 'PUT' }),
@@ -235,7 +263,8 @@ export const notificationAPI = {
 
 // What friends and groups did lately
 export const activityAPI = {
-  getAll: () => apiCall('/activity/', { method: 'GET' }),
+  /** With an id, only what that person did */
+  getAll: (userId?: number) => apiCall(`/activity/${userId === undefined ? '' : `?user=${userId}`}`, { method: 'GET' }),
 };
 
 // Devotionals endpoints
@@ -269,6 +298,8 @@ export const prayerAPI = {
   getAll: () => apiCall('/prayers/', { method: 'GET' }),
   create: (data: any) => apiCall('/prayers/', { method: 'POST', body: JSON.stringify(data) }),
   markPrayed: (id: string) => apiCall(`/prayers/${id}/pray/`, { method: 'POST' }),
+  setAudience: (id: string, data: { visibility: string; group: string | null }) =>
+    apiCall(`/prayers/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   setAnswered: (id: string, isAnswered: boolean) =>
     apiCall(`/prayers/${id}/`, { method: 'PATCH', body: JSON.stringify({ is_answered: isAnswered }) }),
   delete: (id: string) => apiCall(`/prayers/${id}/`, { method: 'DELETE' }),
@@ -277,14 +308,7 @@ export const prayerAPI = {
 // Posts endpoints
 export const postAPI = {
   getAll: () => apiCall('/posts/', { method: 'GET' }),
-  create: (data: FormData) => {
-    const token = getToken();
-    return fetch(`${BASE_URL}/posts/`, {
-      method: 'POST',
-      headers: { ...(token && { Authorization: `Bearer ${token}` }) },
-      body: data,
-    }).then(res => res.json());
-  },
+  create: (data: { content: string; visibility: string }) => apiCall('/posts/', { method: 'POST', body: JSON.stringify(data) }),
   like: (id: string) => apiCall(`/posts/${id}/like/`, { method: 'POST' }),
   delete: (id: string) => apiCall(`/posts/${id}/`, { method: 'DELETE' }),
 };
@@ -310,15 +334,22 @@ export const blogAPI = {
 };
 
 // User profile endpoints
+/** The photo, or the wide picture behind it */
+export type ProfilePicture = 'avatar' | 'banner';
+
 export const userAPI = {
   getProfile: () => apiCall('/accounts/profile/', { method: 'GET' }),
   updateProfile: (data: any) => apiCall('/accounts/profile/', { method: 'PUT', body: JSON.stringify(data) }),
-  setAvatar: (photo: File) => {
+  setPicture: (kind: ProfilePicture, photo: File) => {
     const form = new FormData();
-    form.append('avatar', photo);
-    return sendForm('/accounts/avatar/', form);
+    form.append(kind, photo);
+    return sendForm(`/accounts/${kind}/`, form);
   },
-  removeAvatar: () => apiCall('/accounts/avatar/', { method: 'DELETE' }),
+  removePicture: (kind: ProfilePicture) => apiCall(`/accounts/${kind}/`, { method: 'DELETE' }),
+  /** Without an id, the user's own */
+  getPinned: (id?: number) => apiCall(id === undefined ? '/accounts/pinned/' : `/accounts/${id}/pinned/`, { method: 'GET' }),
+  setPinned: (data: { documents?: string[]; visibility?: string }) =>
+    apiCall('/accounts/pinned/', { method: 'PUT', body: JSON.stringify(data) }),
   getById: (id: string) => apiCall(`/accounts/${encodeURIComponent(id)}/`, { method: 'GET' }),
   /** The streak and books of a friend. `today` is the reader's date */
   getReading: (id: number, today: string) => apiCall(`/accounts/${id}/reading/?today=${today}`, { method: 'GET' }),
@@ -343,6 +374,12 @@ export const shelfAPI = {
     apiCall(`/shelves/${id}/add_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
   removeBook: (id: string, document: string) =>
     apiCall(`/shelves/${id}/remove_book/`, { method: 'POST', body: JSON.stringify({ document }) }),
+};
+
+export const bookmarkAPI = {
+  getAll: () => apiCall('/bookmarks/', { method: 'GET' }),
+  create: (data: object) => apiCall('/bookmarks/', { method: 'POST', body: JSON.stringify(data) }),
+  delete: (id: string) => apiCall(`/bookmarks/${id}/`, { method: 'DELETE' }),
 };
 
 export const documentAPI = {

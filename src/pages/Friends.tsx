@@ -4,6 +4,7 @@ import Layout from '@/components/Layout';
 import { PageHeader } from '@/components/PageHeader';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { PersonLink } from '@/components/PersonLink';
+import { ProfileNav } from '@/components/ProfileNav';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { type Friendship, type Person, useFriendActions, useFriends, usePeopleSearch } from '@/hooks/useSocial';
@@ -49,7 +50,8 @@ const Friends = () => {
 
   return (
     <Layout>
-      <div className="mx-auto max-w-2xl space-y-8">
+      <ProfileNav />
+      <div className="mx-auto mt-8 max-w-2xl space-y-8">
         <PageHeader
           title="Amigos"
           description="Tus amigos ven si hiciste tu devocional, tu racha y los libros que lees. También pueden recordarte el devocional, y tú a ellos."

@@ -1,26 +1,40 @@
 import { useId, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { LogOut, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AvatarEditor } from "@/components/AvatarEditor";
+import { ActivityList } from "@/components/ActivityList";
 import Layout from "@/components/Layout";
+import { FriendsCard } from "@/components/profile/FriendsCard";
+import { AvatarEditor, BannerEditor } from "@/components/profile/PictureEditors";
+import { OwnPinnedBooks } from "@/components/profile/PinnedBooks";
+import { PostComposer } from "@/components/profile/PostComposer";
+import { ProfileCard } from "@/components/profile/ProfileCard";
+import { ProfileNav } from "@/components/ProfileNav";
+import { ReadingToday } from "@/components/ReadingToday";
 import { SharedEntries } from "@/components/SharedEntries";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useLogout } from "@/hooks/useLogout";
+import { usePostMutations } from "@/hooks/usePosts";
 import { useProfile, type Profile as ProfileData } from "@/hooks/useProfile";
-import { useReadingSummary } from "@/hooks/useReadingTime";
-import { cn } from "@/lib/utils";
+import { useActivity } from "@/hooks/useSocial";
 import { userAPI } from "@/services/api";
 
 const Profile = () => {
-  const logout = useLogout();
   const { data: profile, isError, refetch } = useProfile();
-  const { data: summary } = useReadingSummary();
-  const [isEditing, setIsEditing] = useState(false);
+  const { data: activity } = useActivity(profile?.id, !!profile?.id);
+  const { remove } = usePostMutations();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // In the address, so the account menu can open it from any page
+  const isEditing = searchParams.has("editar");
+  const setIsEditing = (value: boolean) => setSearchParams(value ? { editar: "1" } : {}, { replace: true });
+  const deletePost = (id: string) => {
+    if (window.confirm("¿Eliminar esta publicación? No se puede deshacer.")) remove.mutate(id);
+  };
 
   if (!profile) {
     return (
@@ -38,35 +52,34 @@ const Profile = () => {
   return (
     <Layout>
       <div className="space-y-10">
-        <section className="grid gap-4 md:grid-cols-[2fr_1fr]">
-          <div className="surface flex flex-col gap-6 sm:flex-row sm:items-center sm:p-8">
-            <AvatarEditor profile={profile} />
-            <div className="min-w-0 flex-1">
-              <h1 className="break-words text-3xl font-medium tracking-tight">{profile.username}</h1>
-              <p className="break-words text-muted-foreground">{profile.email}</p>
-              {profile.bio && <p className="mt-3 max-w-prose whitespace-pre-wrap break-words">{profile.bio}</p>}
-              <div className="mt-5 flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}><Pencil />Editar perfil</Button>
-                <Button variant="ghost" size="sm" onClick={logout}><LogOut />Cerrar sesión</Button>
-              </div>
-            </div>
+        <ProfileNav />
+        <div className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-4">
+            <ProfileCard person={profile} avatar={<AvatarEditor profile={profile} />} bannerActions={<BannerEditor profile={profile} />}>
+              <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}><Pencil />Editar perfil</Button>
+            </ProfileCard>
+            <FriendsCard />
           </div>
-          {summary && (
-            <div className={cn("flex flex-col justify-between gap-6", summary.streak > 0 ? "surface-brand" : "surface")}>
-              <h2 className="font-medium">Tu racha de lectura</h2>
-              <p>
-                <span className="block font-dots text-7xl leading-none">{summary.streak}</span>
-                <span className="mt-2 block text-sm">{summary.streak === 1 ? "día cumplido" : "días seguidos"}</span>
-              </p>
-            </div>
-          )}
-        </section>
-
-        <SharedEntries userId={profile.id} isOwn />
+          <div className="min-w-0 space-y-4">
+            <OwnPinnedBooks />
+            <ReadingToday />
+            <PostComposer profile={profile} />
+            {activity && activity.length > 0 && (
+              <section aria-labelledby="own-activity" className="space-y-4 pt-4">
+                <div>
+                  <h2 id="own-activity" className="text-xl font-medium tracking-tight">Tu actividad</h2>
+                  <p className="text-sm text-muted-foreground">Tú la ves completa. Los demás solo ven lo que compartes con ellos.</p>
+                </div>
+                <ActivityList events={activity} onDeletePost={deletePost} />
+              </section>
+            )}
+            <div className="pt-4"><SharedEntries userId={profile.id} isOwn /></div>
+          </div>
+        </div>
       </div>
 
       <Dialog open={isEditing} onOpenChange={setIsEditing}>
-        <DialogContent aria-describedby={undefined}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" aria-describedby={undefined}>
           <DialogHeader><DialogTitle>Editar perfil</DialogTitle></DialogHeader>
           <ProfileForm profile={profile} onClose={() => setIsEditing(false)} />
         </DialogContent>
@@ -81,8 +94,10 @@ const ProfileForm = ({ profile, onClose }: { profile: ProfileData; onClose: () =
   const [username, setUsername] = useState(profile.username);
   const [email, setEmail] = useState(profile.email);
   const [bio, setBio] = useState(profile.bio || "");
+  const [favoriteAuthor, setFavoriteAuthor] = useState(profile.favorite_author || "");
+  const [emailNotices, setEmailNotices] = useState(profile.email_notices);
   const save = useMutation({
-    mutationFn: () => userAPI.updateProfile({ username, email, bio }),
+    mutationFn: () => userAPI.updateProfile({ username, email, bio, favorite_author: favoriteAuthor, email_notices: emailNotices }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["profile"] });
       onClose();
@@ -107,7 +122,15 @@ const ProfileForm = ({ profile, onClose }: { profile: ProfileData; onClose: () =
       </div>
       <div className="space-y-2">
         <Label htmlFor={`${id}-bio`}>Sobre ti</Label>
-        <Textarea id={`${id}-bio`} value={bio} onChange={event => setBio(event.target.value)} rows={4} />
+        <Textarea id={`${id}-bio`} value={bio} onChange={event => setBio(event.target.value)} rows={4} maxLength={500} />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-author`}>Autor favorito</Label>
+        <Input id={`${id}-author`} value={favoriteAuthor} onChange={event => setFavoriteAuthor(event.target.value)} maxLength={120} />
+      </div>
+      <div className="flex items-center gap-2">
+        <Checkbox id={`${id}-notices`} checked={emailNotices} onCheckedChange={value => setEmailNotices(value === true)} />
+        <Label htmlFor={`${id}-notices`}>Avisarme por correo de las reuniones de mis grupos</Label>
       </div>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>

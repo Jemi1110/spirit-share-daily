@@ -7,15 +7,22 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BookCover } from '@/components/BookCover';
 import { BookPlan } from '@/components/BookPlan';
+import { Prayers } from '@/components/community/Prayers';
+import { GroupBiblePlan } from '@/components/groups/GroupBiblePlan';
+import { Meetings } from '@/components/groups/Meetings';
 import Layout from '@/components/Layout';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { PersonLink } from '@/components/PersonLink';
+import { PrayerDialog } from '@/components/PrayerForm';
 import { colorVar } from '@/components/reader/colors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { BookDocument } from '@/hooks/useBook';
+import { useBiblePlans } from '@/hooks/useBiblePlans';
 import { useGroup, useGroupActivity, useGroupMutation, type Group, type GroupActivity } from '@/hooks/useGroups';
+import { useMeetings } from '@/hooks/useMeetings';
 import { useProfile } from '@/hooks/useProfile';
+import { useScrollToHash } from '@/hooks/useScrollToHash';
 import { ApiError, documentAPI, groupAPI } from '@/services/api';
 
 // Beyond this, the list of readers of a book says more than the book itself
@@ -63,7 +70,10 @@ const GroupDetail = () => {
 
         <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="min-w-0 space-y-10">
+            <Meetings group={group} currentUserId={profile?.id} />
+            <GroupBiblePlan group={group} currentUserId={profile?.id} />
             <Books {...section} />
+            <GroupPrayers group={group} />
             <Activity {...section} />
           </div>
           <div className="min-w-0 space-y-4">
@@ -74,6 +84,23 @@ const GroupDetail = () => {
         </div>
       </div>
     </Layout>
+  );
+};
+
+/** What its members asked for, only here */
+const GroupPrayers = ({ group }: Pick<SectionProps, 'group'>) => {
+  const [isAsking, setIsAsking] = useState(false);
+  // They go above
+  const { isFetched: hasMeetings } = useMeetings(group.id);
+  const { isFetched: hasPlans } = useBiblePlans();
+  const section = useScrollToHash<HTMLDivElement>('#oracion', hasMeetings && hasPlans);
+  return (
+    <div ref={section} className="scroll-mt-24">
+      <Prayers groupId={group.id} onAsk={() => setIsAsking(true)} />
+      {isAsking && (
+        <PrayerDialog audience={{ visibility: 'group', group: group.id, group_name: group.name }} onClose={() => setIsAsking(false)} />
+      )}
+    </div>
   );
 };
 

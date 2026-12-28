@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { prayerAPI } from '@/services/api';
+import type { GroupAudience } from '@/utils/audience';
 
-export interface PrayerRequest {
+export interface PrayerRequest extends GroupAudience {
   id: string;
   title: string;
   description: string;
@@ -23,10 +24,13 @@ export const usePrayers = () => useQuery({
 
 export const usePrayerMutations = () => {
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['activity'] });
+    return queryClient.invalidateQueries({ queryKey });
+  };
 
   const create = useMutation({
-    mutationFn: (data: { title: string; description: string }) => prayerAPI.create({ ...data, is_anonymous: false }),
+    mutationFn: (data: { title: string; description: string } & Pick<GroupAudience, 'visibility' | 'group'>) => prayerAPI.create(data),
     onSuccess: refresh,
     onError: () => toast.error('No se pudo compartir la petición'),
   });
@@ -46,10 +50,16 @@ export const usePrayerMutations = () => {
     },
     onError: () => toast.error('No se pudo cambiar la petición'),
   });
+  const setAudience = useMutation({
+    mutationFn: ({ id, visibility, group }: { id: string } & Pick<GroupAudience, 'visibility' | 'group'>) =>
+      prayerAPI.setAudience(id, { visibility, group }),
+    onSuccess: refresh,
+    onError: () => toast.error('No se pudo cambiar quién la ve'),
+  });
   const remove = useMutation({
     mutationFn: (id: string) => prayerAPI.delete(id),
     onSuccess: refresh,
     onError: () => toast.error('No se pudo eliminar la petición'),
   });
-  return { create, pray, answer, remove };
+  return { create, pray, answer, setAudience, remove };
 };

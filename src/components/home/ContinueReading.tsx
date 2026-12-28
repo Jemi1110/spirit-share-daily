@@ -43,11 +43,14 @@ export const ContinueReading = ({ book, entry }: ContinueReadingProps) => {
         <BookCover
           id={book.id}
           title={title}
+          author={book.author}
           url={book.cover_url}
           className="w-24 shrink-0 p-3 pl-5 shadow-xl sm:w-36 [&>span:first-child]:text-sm sm:[&>span:first-child]:text-xl"
         />
         <div className="min-w-0 flex-1">
-          <h2 id="continue-reading" className="line-clamp-2 text-balance break-words text-xl font-medium tracking-tight sm:text-3xl">{title}</h2>
+          <h2 id="continue-reading" className="line-clamp-2 text-balance break-words text-xl font-medium tracking-tight sm:text-3xl">
+            <Link to={`/books/${book.id}`} className="rounded underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">{title}</Link>
+          </h2>
           {book.author && <p className="mt-1 truncate text-paper/70">{book.author}</p>}
           <p className="mt-4 flex items-center gap-3 text-sm text-paper/70">
             <span aria-hidden className="h-1.5 max-w-48 flex-1 overflow-hidden rounded-full bg-paper/15">

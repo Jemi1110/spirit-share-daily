@@ -86,5 +86,5 @@ for development. In production, start the app from `bibly_backend/wsgi.py` with 
 
 Set `DJANGO_DEBUG=false` when running `manage.py` commands there.
 
-The web server can serve `media/avatars`, `media/posts` and `media/blogs`, but **never `media/documents`**:
+The web server can serve `media/avatars`, `media/banners`, `media/posts` and `media/blogs`, but **never `media/documents`**:
 uploaded books are only delivered through temporary links.

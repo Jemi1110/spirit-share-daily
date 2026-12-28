@@ -75,3 +75,10 @@ export const findCanonBook = (name: string) => {
   const target = simplifyName(name);
   return CANON_BOOKS.find(book => [book.id, book.name].some(item => simplifyName(item) === target));
 };
+
+/** "JHN.3" for "Juan 3", "Juan 3:16" or "Juan 3-5", where it starts. Nothing if it isn't a passage */
+export const findChapterId = (text: string) => {
+  const [, name, chapter] = /^(.*\p{L})\.?\s*(\d+)(?:\s*[:.,\-–]\s*\d[\d\s:.,\-–]*)?$/u.exec(text.trim()) || [];
+  const book = name && findCanonBook(name);
+  return book && Number(chapter) >= 1 && Number(chapter) <= book.chapters ? `${book.id}.${Number(chapter)}` : undefined;
+};

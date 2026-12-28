@@ -1,4 +1,4 @@
-import { ArrowLeft, List, MessageSquareText, Type, Users, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Bookmark, List, MessageSquareText, Type, Users, type LucideIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
@@ -16,6 +16,7 @@ const itemClass = 'flex h-14 flex-1 flex-col items-center justify-center gap-1 r
 interface ReaderNavProps {
   openPanel: ReaderPanel | null;
   onOpenPanel: (panel: ReaderPanel) => void;
+  onBookmark: () => void;
   chapter: number;
   totalChapters: number;
   /** Undefined while the book is still loading */
@@ -25,7 +26,7 @@ interface ReaderNavProps {
 }
 
 /** Icons on the left on desktop, at the bottom on mobile. The progress is always at the bottom. */
-export const ReaderNav = ({ openPanel, onOpenPanel, chapter, totalChapters, percent, todayTarget }: ReaderNavProps) => (
+export const ReaderNav = ({ openPanel, onOpenPanel, onBookmark, chapter, totalChapters, percent, todayTarget }: ReaderNavProps) => (
   <div className="fixed inset-x-0 bottom-0 z-30 bg-background lg:contents">
     <div className="relative flex h-7 items-center justify-center gap-2 border-t border-border text-xs tabular-nums text-muted-foreground lg:fixed lg:bottom-0 lg:left-[4.5rem] lg:right-0 lg:z-20 lg:h-9 lg:bg-background">
       <div className="absolute -top-px left-0 h-0.5 bg-primary" style={{ width: `${percent ?? 0}%` }} />
@@ -61,6 +62,10 @@ export const ReaderNav = ({ openPanel, onOpenPanel, chapter, totalChapters, perc
           {label}
         </button>
       ))}
+      <button type="button" aria-label="Guardar un marcador aquí" title="Guardar un marcador aquí" onClick={onBookmark} className={itemClass}>
+        <Bookmark className="h-5 w-5" />
+        Marcar
+      </button>
     </nav>
   </div>
 );

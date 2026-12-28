@@ -5,8 +5,13 @@ export interface Profile {
   id: number;
   username: string;
   email: string;
+  /** Whether to email them about the meetings of their groups */
+  email_notices: boolean;
   bio: string;
   avatar: string | null;
+  /** The wide picture behind the photo */
+  banner: string | null;
+  favorite_author: string;
 }
 
 export const useProfile = () => useQuery({

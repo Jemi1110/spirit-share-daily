@@ -1,8 +1,10 @@
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Upload } from 'lucide-react';
-import { BookCover } from '@/components/BookCover';
+import { Link } from 'react-router-dom';
+import { BookCover, CoverProgress } from '@/components/BookCover';
 import { BookMenu, type BookActions } from '@/components/library/BookMenu';
 import { SaveBook } from '@/components/library/SaveBook';
+import { UploadLabel } from '@/components/library/UploadLabel';
 import { buttonVariants } from '@/components/ui/button';
 import type { LibraryEntry, Shelf } from '@/hooks/useLibrary';
 import { cn } from '@/lib/utils';
@@ -19,6 +21,9 @@ interface LibraryShelfProps {
   getActions: (document: LibraryDocument) => BookActions;
 }
 
+const titleLink = 'rounded underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+/** The cover opens the book, and the title its details */
 export const LibraryShelf = ({ documents, entries, shelves, currentUserId, isList, onOpen, getActions }: LibraryShelfProps) => (
   <ul className={isList ? 'surface divide-y divide-border p-2 sm:p-3' : 'grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 lg:grid-cols-4'}>
     {documents.map(document => {
@@ -33,9 +38,7 @@ export const LibraryShelf = ({ documents, entries, shelves, currentUserId, isLis
         readers > 0 && `con ${plural(readers, 'persona', 'personas')}`,
       ].filter(Boolean).join(', ');
       // The button already says whether it's finished
-      const progress = !document.is_bible && entry && entry.percentage > 0 && entry.status !== 'finished'
-        ? <Progress percentage={entry.percentage} />
-        : null;
+      const percentage = !document.is_bible && entry && entry.status !== 'finished' ? entry.percentage : 0;
       const menu = isOwner && <BookMenu title={title} {...getActions(document)} />;
       const save = currentUserId !== undefined && (
         <SaveBook book={document} status={document.is_bible ? '' : entry?.status || ''} shelves={shelves} currentUserId={currentUserId} />
@@ -57,10 +60,10 @@ export const LibraryShelf = ({ documents, entries, shelves, currentUserId, isLis
             {open(<BookCover id={document.id} title="" url={document.cover_url} className="p-0" />, 'w-12 shrink-0 rounded-md')}
             <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-6">
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium" title={title}>{title}</p>
+                <p className="truncate font-medium" title={title}><Link to={`/books/${document.id}`} className={titleLink}>{title}</Link></p>
                 <p className="truncate text-sm text-muted-foreground">{details}</p>
               </div>
-              <div className="mt-1.5 sm:mt-0 sm:w-28">{progress}</div>
+              <div className="mt-1.5 sm:mt-0 sm:w-28">{percentage > 0 && <Progress percentage={percentage} />}</div>
               <div className="mt-2 max-w-48 sm:mt-0 sm:w-36">{save}</div>
             </div>
             <div className="w-7">{menu}</div>
@@ -71,23 +74,41 @@ export const LibraryShelf = ({ documents, entries, shelves, currentUserId, isLis
       return (
         <li key={document.id} className="flex min-w-0 flex-col">
           {open(
-            <BookCover
-              id={document.id}
-              title={title}
-              url={document.cover_url}
-              className={cn('shadow-md', canOpen(document) && 'transition-[transform,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:shadow-xl motion-reduce:transform-none')}
-            />,
+            <span className={cn('relative block', canOpen(document) && 'transition-transform duration-200 group-hover:-translate-y-1 motion-reduce:transform-none')}>
+              <BookCover
+                id={document.id}
+                title={title}
+                author={document.author}
+                url={document.cover_url}
+                className={cn('shadow-md', canOpen(document) && 'transition-shadow duration-200 group-hover:shadow-xl')}
+              />
+              <CoverProgress percentage={percentage} />
+            </span>,
             'w-full rounded-xl'
           )}
           <div className="mt-3 flex items-start gap-1">
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 break-words text-sm font-medium leading-snug" title={title}>{title}</p>
+              <p className="line-clamp-2 break-words text-sm font-medium leading-snug" title={title}><Link to={`/books/${document.id}`} className={titleLink}>{title}</Link></p>
               {details && <p className="mt-0.5 truncate text-sm text-muted-foreground" title={details}>{details}</p>}
             </div>
             {menu}
           </div>
-          <div className="mt-auto space-y-2.5 pt-2.5">
-            {progress}
+          <div className="mt-auto space-y-2 pt-2.5">
+            {percentage > 0 && (
+              <p className="flex items-center justify-between gap-2 text-sm">
+                {canOpen(document) && (
+                  <button
+                    type="button"
+                    aria-label={`Seguir leyendo ${title}`}
+                    onClick={() => onOpen(document)}
+                    className="rounded font-medium text-[#1f7a54] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-[#6fd3a8]"
+                  >
+                    Seguir leyendo
+                  </button>
+                )}
+                <span className="text-xs text-muted-foreground">{percentage}%<span className="sr-only"> leído</span></span>
+              </p>
+            )}
             {save}
           </div>
         </li>
@@ -107,19 +128,12 @@ const Progress = ({ percentage }: { percentage: number }) => (
 
 interface UploadButtonProps {
   isUploading: boolean;
-  onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
+  onUpload: (file: File) => void;
 }
 
 export const UploadButton = ({ isUploading, onUpload }: UploadButtonProps) => (
-  <label
-    className={cn(
-      buttonVariants(),
-      'cursor-pointer focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background',
-      isUploading && 'pointer-events-none opacity-50'
-    )}
-  >
+  <UploadLabel isUploading={isUploading} onUpload={onUpload} className={cn(buttonVariants(), 'focus-within:ring-offset-2 focus-within:ring-offset-background')}>
     <Upload />
     {isUploading ? 'Subiendo…' : 'Subir un libro'}
-    <input type="file" accept=".pdf,.epub,.txt,.json,.xml" onChange={onUpload} disabled={isUploading} className="sr-only" />
-  </label>
+  </UploadLabel>
 );

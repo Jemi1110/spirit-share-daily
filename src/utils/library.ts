@@ -10,6 +10,9 @@ export interface LibraryDocument {
   is_public: boolean;
   owner: { id: number; username: string };
   collaborators?: unknown[];
+  description: string;
+  /** In bytes */
+  file_size: number;
   created_at: string;
 }
 
@@ -31,11 +34,14 @@ export const canOpen = (book: LibraryDocument) => book.is_bible || ['epub', 'pdf
 
 const normalize = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
-/** By title or author, without minding accents or capitals */
-export const matches = (book: LibraryDocument, search: string) => {
-  const text = normalize(`${getTitle(book)} ${book.author}`);
-  return normalize(search).split(/\s+/).every(word => text.includes(word));
+/** Whether the text has all the words, without minding accents or capitals */
+export const includesWords = (text: string, search: string) => {
+  const normalized = normalize(text);
+  return normalize(search).split(/\s+/).every(word => normalized.includes(word));
 };
+
+/** By title or author */
+export const matches = (book: LibraryDocument, search: string) => includesWords(`${getTitle(book)} ${book.author}`, search);
 
 export const sortBooks = (books: LibraryDocument[], sort: Sort, entries: Entries) => {
   const lastRead = (book: LibraryDocument) => entries?.get(book.id)?.last_read_at || '';

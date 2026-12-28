@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, GraduationCap, Search, Type } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, GraduationCap, Search, Type } from 'lucide-react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BibleSearch } from '@/components/bible/BibleSearch';
@@ -17,6 +17,8 @@ import {
 } from '@/hooks/useBible';
 import type { Audience } from '@/hooks/useAudience';
 import { toThreadHighlight, toVisibility, useBibleChapterHighlights, useBibleHighlights } from '@/hooks/useBibleHighlights';
+import { useBiblePlans } from '@/hooks/useBiblePlans';
+import { useBookmarks } from '@/hooks/useBookmarks';
 import { useGroups } from '@/hooks/useGroups';
 import { useProfile } from '@/hooks/useProfile';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
@@ -66,6 +68,9 @@ const BibleReader = () => {
     : 'private';
   const activeHighlight = shared.highlights.find(item => item.id === activeId);
   const { chaptersRead, setRead } = useChaptersRead();
+  const { data: biblePlans } = useBiblePlans();
+  const bookmarks = useBookmarks();
+  const bookmark = bookmarks.bookmarks?.find(item => !item.document && item.chapter_id === chapterId);
   useTrackReadingTime(!!chapter.data);
 
   const allChapters = books.data?.flatMap(book => book.chapters.map(item => ({ ...item, bookName: book.name }))) || [];
@@ -76,7 +81,9 @@ const BibleReader = () => {
   const version = versions.find(item => item.id === bibleId);
   const versionLabel = version?.abbreviation || version?.name || 'Versión';
   const reference = current ? `${current.bookName} ${current.number}` : '';
-  const isRead = chaptersRead.includes(chapterId);
+  // Someone who had read it before still has to read it for the plan of a group
+  const isPlanned = biblePlans?.some(plan => plan.books.includes(chapterId.split('.')[0]) && !plan.read.includes(chapterId));
+  const isRead = chaptersRead.includes(chapterId) && !isPlanned;
 
   const go = (id: string, verse?: string) => {
     setPanel(null);
@@ -116,7 +123,7 @@ const BibleReader = () => {
   const checkLogin = () => {
     if (getToken()) return true;
     toast.info('Inicia sesión para guardarlo', {
-      description: 'Tus subrayados y tu avance se quedan en tu cuenta.',
+      description: 'Tus subrayados, marcadores y avance se quedan en tu cuenta.',
       action: { label: 'Iniciar sesión', onClick: () => navigate('/auth') },
     });
     return false;
@@ -132,6 +139,12 @@ const BibleReader = () => {
     } catch {
       // The hook already said it failed
     }
+  };
+
+  const toggleBookmark = () => {
+    if (!checkLogin()) return;
+    if (bookmark) bookmarks.remove.mutate(bookmark.id);
+    else bookmarks.create.mutate({ bible_id: bibleId, chapter_id: chapterId, label: reference });
   };
 
   const goNext = () => {
@@ -193,7 +206,19 @@ const BibleReader = () => {
         )}
 
         {current && chapter.data && (
-          <article>
+          <article className="relative">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="absolute -right-2 -top-2 h-11 w-11 rounded-full"
+              aria-label={`Marcador en ${reference}`}
+              title={bookmark ? 'Quitar el marcador' : 'Guardar un marcador'}
+              aria-pressed={!!bookmark}
+              disabled={bookmarks.create.isPending || bookmarks.remove.isPending}
+              onClick={toggleBookmark}
+            >
+              <Bookmark className={cn('!h-6 !w-6', bookmark && 'fill-brand')} />
+            </Button>
             <header className="mb-10 text-center">
               <p className="text-sm font-medium uppercase tracking-[0.18em] text-muted-foreground">{current.bookName}</p>
               <h1 className="mt-1 font-serif text-8xl leading-none sm:text-9xl">

@@ -5,6 +5,7 @@ import { es } from "date-fns/locale";
 import { Link } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { PageHeader } from "@/components/PageHeader";
+import { ProfileNav } from "@/components/ProfileNav";
 import { Button } from "@/components/ui/button";
 import { useChaptersRead } from "@/hooks/useBible";
 import { cn } from "@/lib/utils";
@@ -55,6 +56,7 @@ const StatsPage = () => {
   return (
     <Layout>
       <div className="space-y-8">
+        <ProfileNav />
         <PageHeader title="Tu lectura" description="Cuánto lees, tu constancia y lo que llevas de cada libro." />
         {isError && (
           <div className="space-y-3">

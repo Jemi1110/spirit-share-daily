@@ -40,5 +40,5 @@ urlpatterns = [
 
 if settings.DEBUG:
     # Only images and posts: the documents are private, see api/document_links.py
-    for folder in ('avatars', 'posts', 'blogs', 'partners', 'series'):
+    for folder in ('avatars', 'banners', 'posts', 'blogs', 'partners', 'series'):
         urlpatterns += static(f'{settings.MEDIA_URL}{folder}/', document_root=settings.MEDIA_ROOT / folder)

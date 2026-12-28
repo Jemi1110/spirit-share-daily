@@ -8,14 +8,19 @@ import { PersonAvatar } from '@/components/PersonAvatar';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { getPassagePath } from '@/hooks/useBible';
+import { formatMeetingDate } from '@/hooks/useMeetings';
 import { cn } from '@/lib/utils';
 import { getToken, notificationAPI } from '@/services/api';
 
 interface Notification {
-  type: 'friend_request' | 'nudge' | 'note' | 'bible_note' | 'comment';
+  type: 'friend_request' | 'nudge' | 'note' | 'bible_note' | 'comment' | 'prayer_answered' | 'meeting' | 'meeting_soon';
   user: { id: number; username: string; avatar?: string | null };
   created_at: string;
   id?: string;
+  /** Of the meeting, or where the prayer was asked, if it was in a group */
+  group_id?: string | null;
+  group_name?: string;
+  starts_at?: string;
   document_id?: string;
   document_title?: string;
   bible_id?: string;
@@ -47,6 +52,17 @@ const describe = (item: Notification): { text: string; to: string } => {
       return {
         text: `${item.is_author ? 'comentó tu texto' : 'también comentó en'} «${item.document_title}»${note}`,
         to: `/${item.kind}/${item.id}#comentarios`,
+      };
+    case 'meeting':
+    case 'meeting_soon':
+      return {
+        text: `${item.type === 'meeting' ? 'convoca la reunión' : 'te espera en la reunión'} de ${item.group_name}: ${formatMeetingDate(item.starts_at!)}`,
+        to: `/groups/${item.group_id}#reunion`,
+      };
+    case 'prayer_answered':
+      return {
+        text: `da gracias: su petición «${item.text}», por la que oraste, fue respondida`,
+        to: item.group_id ? `/groups/${item.group_id}?respondidas#oracion` : '/community?ver=oracion&respondidas',
       };
     case 'bible_note':
       return {
@@ -116,7 +132,7 @@ export const NotificationsBell = () => {
         <p className="px-3 pb-2 pt-1 font-medium">Avisos</p>
         {items.length === 0 ? (
           <p className="px-3 pb-3 text-sm text-muted-foreground">
-            Aquí verás cuando alguien te pida ser tu amigo, te recuerde tu devocional o comente lo que escribes y subrayas.
+            Aquí verás cuando alguien te pida ser tu amigo, te recuerde tu devocional, comente lo que escribes y subrayas, convoque una reunión de tu grupo o reciba respuesta a algo por lo que oraste.
           </p>
         ) : (
           <ul className="max-h-96 overflow-y-auto">

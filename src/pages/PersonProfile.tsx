@@ -1,19 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, UserPlus } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router-dom";
+import { ActivityList } from "@/components/ActivityList";
 import { BookCover } from "@/components/BookCover";
 import Layout from "@/components/Layout";
-import { PersonAvatar } from "@/components/PersonAvatar";
+import { PinnedBooks } from "@/components/profile/PinnedBooks";
+import { ProfileCard, StreakCard } from "@/components/profile/ProfileCard";
 import { SharedEntries } from "@/components/SharedEntries";
 import { Button } from "@/components/ui/button";
 import { useProfile } from "@/hooks/useProfile";
-import { useFriendActions, useFriends, type Person } from "@/hooks/useSocial";
-import { cn } from "@/lib/utils";
+import { useActivity, useFriendActions, useFriends, type Person } from "@/hooks/useSocial";
 import { ApiError, userAPI } from "@/services/api";
 import { getToday } from "@/utils/readingPlan";
 
 interface PublicProfile extends Person {
   bio: string;
+  banner: string | null;
+  favorite_author: string;
 }
 
 interface FriendReading {
@@ -67,6 +70,7 @@ const PersonProfile = () => {
 const PersonContent = ({ person }: { person: PublicProfile }) => {
   const { data: friends } = useFriends();
   const isFriend = !!friends?.friends.some(item => item.user.id === person.id);
+  const { data: activity } = useActivity(person.id, isFriend);
   const today = getToday();
   const { data, isError } = useQuery({
     queryKey: ["person", String(person.id), "reading", today],
@@ -76,45 +80,38 @@ const PersonContent = ({ person }: { person: PublicProfile }) => {
   const reading = isFriend ? data : undefined; // What was loaded stays in memory after the friendship ends
 
   return (
-    <div className="space-y-10">
-      <section className={cn("grid gap-4", reading && "md:grid-cols-[2fr_1fr]")}>
-        <div className="surface flex flex-col gap-6 sm:flex-row sm:items-center sm:p-8">
-          <PersonAvatar name={person.username} url={person.avatar} className="h-24 w-24 bg-ink text-3xl text-brand dark:bg-muted" />
-          <div className="min-w-0 flex-1">
-            <h1 className="break-words text-3xl font-medium tracking-tight">{person.username}</h1>
-            {person.bio && <p className="mt-3 max-w-prose whitespace-pre-wrap break-words">{person.bio}</p>}
-            {friends && <div className="mt-5"><FriendButton person={person} /></div>}
-          </div>
-        </div>
-        {reading && (
-          <div className={cn("flex flex-col justify-between gap-6", reading.streak > 0 ? "surface-brand" : "surface")}>
-            <h2 className="font-medium">Su racha de lectura</h2>
-            <p>
-              <span className="block font-dots text-7xl leading-none">{reading.streak}</span>
-              <span className="mt-2 block text-sm">{reading.streak === 1 ? "día cumplido" : "días seguidos"}</span>
-            </p>
-          </div>
+    <div className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-4">
+        <ProfileCard person={person}>{friends && <FriendButton person={person} />}</ProfileCard>
+        {reading && <StreakCard title="Su racha de lectura" streak={reading.streak} />}
+      </div>
+      <div className="min-w-0 space-y-10">
+        <PinnedBooks userId={person.id} />
+        {friends && !isFriend && (
+          <p className="text-muted-foreground">Cuando sean amigos, verás aquí su racha y los libros que lee.</p>
         )}
-      </section>
+        {isError && <p>No se pudieron cargar su racha y sus libros.</p>}
+        {reading && BOOK_SECTIONS.map(({ status, title }) => {
+          const books = reading.books.filter(book => book.status === status);
+          if (books.length === 0) return null;
+          return (
+            <section key={status} className="space-y-5">
+              <h2 className="text-xl font-medium tracking-tight">{title}</h2>
+              <ul className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-4">
+                {books.map((book, index) => <li key={book.id || `${book.name}-${index}`}><FriendBook book={book} /></li>)}
+              </ul>
+            </section>
+          );
+        })}
 
-      {friends && !isFriend && (
-        <p className="text-muted-foreground">Cuando sean amigos, verás aquí su racha y los libros que lee.</p>
-      )}
-      {isError && <p>No se pudieron cargar su racha y sus libros.</p>}
-      {reading && BOOK_SECTIONS.map(({ status, title }) => {
-        const books = reading.books.filter(book => book.status === status);
-        if (books.length === 0) return null;
-        return (
-          <section key={status} className="space-y-5">
-            <h2 className="text-xl font-medium tracking-tight">{title}</h2>
-            <ul className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-5">
-              {books.map((book, index) => <li key={book.id || `${book.name}-${index}`}><FriendBook book={book} /></li>)}
-            </ul>
+        {isFriend && activity && activity.length > 0 && (
+          <section aria-labelledby="their-activity" className="space-y-5">
+            <h2 id="their-activity" className="text-xl font-medium tracking-tight">Su actividad</h2>
+            <ActivityList events={activity} />
           </section>
-        );
-      })}
-
-      <SharedEntries userId={person.id} />
+        )}
+        <SharedEntries userId={person.id} />
+      </div>
     </div>
   );
 };

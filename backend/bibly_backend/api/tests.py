@@ -1,23 +1,33 @@
 import importlib
 import io
 import json
+import re
 import tempfile
 import zipfile
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest import mock
+from xml.sax.saxutils import escape
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.contrib.auth.tokens import default_token_generator
+from django.core import mail
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from PIL import Image
 from rest_framework.test import APIClient, APITestCase
 
 from .models import (
-    BibleVersion, Blog, BookHighlight, Comment, Devotional, Document,
-    Partner, Post, PrayerRequest, ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress, Series, SeriesDay, Shelf,
+    BibleVersion, Blog, BookHighlight, Comment, Devotional, Document, Friendship,
+    Meeting, Partner, Post, PrayerRequest, ReadingDay, ReadingGroup, ReadingPlan, ReadingProgress, Series, SeriesDay, Shelf,
     StudyMaterial, Verse
 )
 
@@ -305,6 +315,259 @@ class SocialTests(PermissionsTestCase):
             link = response.data['audio_url']
             self.assertEqual(b''.join(self.as_anonymous.get(link).streaming_content), b'voice')
             self.assertEqual(self.as_anonymous.get(link.replace(link.split('/')[-2], 'falsa')).status_code, 403)
+
+
+class MeetingTests(PermissionsTestCase):
+    """Ana leads the group. Beto and Caro are in it. Dani is not."""
+    def setUp(self):
+        super().setUp()
+        self.caro, self.dani = self.create_user('caro'), self.create_user('dani')
+        self.as_caro, self.as_dani = self.client_for(self.caro), self.client_for(self.dani)
+        self.group = ReadingGroup.objects.create(name='Juntas', owner=self.ana)
+        self.group.members.add(self.ana, self.beto, self.caro)
+
+    def data(self, **kwargs):
+        return {
+            'group': str(self.group.pk), 'starts_at': (timezone.now() + timedelta(days=7)).isoformat(), 'place': 'Casa de Ana',
+            'reading': 'Juan 3', 'questions': [{'text': 'Una'}, {'text': 'Dos'}], **kwargs,
+        }
+
+    def create(self, client=None, **kwargs):
+        return (client or self.as_ana).post('/api/meetings/', self.data(**kwargs), format='json')
+
+    def answer(self, client, meeting, text, number=0, **kwargs):
+        return client.put(f"/api/meetings/{meeting['id']}/answer/", {
+            'question': meeting['questions'][number]['id'], 'text': text, **kwargs,
+        }, format='json')
+
+    def answers(self, client, number=0):
+        return [item['text'] for item in client.get('/api/meetings/').data[0]['questions'][number]['answers']]
+
+    def test_who_leads_manages_it_and_members_see_it(self):
+        response = self.create()
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual([question['text'] for question in response.data['questions']], ['Una', 'Dos'])
+        url = f"/api/meetings/{response.data['id']}/"
+        self.assertEqual(self.create(self.as_beto).status_code, 400)
+        for client, code in ((self.as_beto, 403), (self.as_dani, 404), (self.as_anonymous, 401)):
+            self.assertEqual(client.patch(url, {'place': 'x'}, format='json').status_code, code)
+            self.assertEqual(client.delete(url).status_code, code)
+        self.assertEqual(len(self.as_beto.get(f'/api/meetings/?group={self.group.pk}').data), 1)
+        self.assertEqual(self.as_dani.get(f'/api/meetings/?group={self.group.pk}').data, [])
+        other = ReadingGroup.objects.create(name='Otro', owner=self.ana)
+        self.assertEqual(self.as_ana.patch(url, {'group': str(other.pk)}, format='json').status_code, 400)
+        self.assertEqual(self.as_ana.delete(url).status_code, 204)
+
+    def test_answers_are_for_who_leads_unless_shared(self):
+        meeting = self.create().data
+        self.assertEqual(self.answer(self.as_beto, meeting, 'De Beto').status_code, 200)
+        self.answer(self.as_caro, meeting, 'De Caro', is_shared=True)
+        self.assertEqual(self.answer(self.as_dani, meeting, 'x').status_code, 404)
+        self.assertEqual(self.answers(self.as_ana), ['De Beto', 'De Caro'])
+        self.assertEqual(self.answers(self.as_beto), ['De Beto', 'De Caro'])
+        self.assertEqual(self.answers(self.as_caro), ['De Caro'])
+        self.answer(self.as_beto, meeting, 'Cambiada')
+        self.answer(self.as_caro, meeting, ' ')
+        self.assertEqual(self.answers(self.as_ana), ['Cambiada'])
+        self.group.remove_member(self.beto)
+        self.assertEqual(self.answers(self.as_ana), [])
+
+    def test_the_questions_that_stay_keep_their_answers(self):
+        meeting = self.create().data
+        first, second = meeting['questions']
+        self.answer(self.as_beto, meeting, 'A la uno')
+        self.answer(self.as_beto, meeting, 'A la dos', number=1)
+        url = f"/api/meetings/{meeting['id']}/"
+        response = self.as_ana.patch(url, {'questions': [{'text': 'Nueva'}, {'id': second['id'], 'text': 'Dos bis'}]}, format='json')
+        self.assertEqual(
+            [(item['text'], [answer['text'] for answer in item['answers']]) for item in response.data['questions']],
+            [('Nueva', []), ('Dos bis', ['A la dos'])],
+        )
+        for questions in ([{'id': first['id'], 'text': 'x'}], [{'id': second['id'], 'text': 'x'}] * 2, [{'text': 'x'}] * 11):
+            self.assertEqual(self.as_ana.patch(url, {'questions': questions}, format='json').status_code, 400)
+        self.assertEqual(self.create(questions=[{'id': second['id'], 'text': 'x'}]).status_code, 400)
+
+    def test_members_hear_of_it_and_are_reminded_the_day_before(self):
+        news = lambda client: [
+            item['type'] for item in client.get('/api/notifications/').data if item['type'].startswith('meeting')
+        ]
+        url = f"/api/meetings/{self.create().data['id']}/"
+        self.assertEqual((news(self.as_beto), news(self.as_ana), news(self.as_dani)), (['meeting'], [], []))
+        Meeting.objects.update(starts_at=timezone.now() + timedelta(hours=5), announced_at=timezone.now() - timedelta(days=3))
+        self.assertEqual(news(self.as_beto), ['meeting_soon', 'meeting'])
+        # Changing what to read is not news, changing the place is
+        before = Meeting.objects.get().announced_at
+        self.as_ana.patch(url, {'reading': 'Juan 4'}, format='json')
+        self.assertEqual(Meeting.objects.get().announced_at, before)
+        self.as_ana.patch(url, {'place': 'Otra casa'}, format='json')
+        self.assertGreater(Meeting.objects.get().announced_at, before)
+        Meeting.objects.update(starts_at=timezone.now() - timedelta(hours=1))
+        self.assertEqual(news(self.as_beto), [])
+
+    def test_the_list_does_not_ask_the_database_for_each_answer(self):
+        def count():
+            with CaptureQueriesContext(connection) as queries:
+                self.as_ana.get('/api/meetings/')
+            return len(queries)
+        self.answer(self.as_beto, self.create().data, 'a')
+        one = count()
+        for _ in range(3):
+            meeting = self.create().data
+            self.answer(self.as_beto, meeting, 'a')
+            self.answer(self.as_caro, meeting, 'b', number=1)
+        self.assertEqual(count(), one)
+
+
+class BiblePlanTests(PermissionsTestCase):
+    """Ana leads the group. Beto is in it. Caro is not."""
+    url = '/api/bible-plans/'
+
+    def setUp(self):
+        super().setUp()
+        self.as_caro = self.client_for(self.create_user('caro'))
+        self.group = ReadingGroup.objects.create(name='Juntas', owner=self.ana)
+        self.group.members.add(self.ana, self.beto)
+
+    def create(self, client=None, **kwargs):
+        today = timezone.now().date()
+        return (client or self.as_ana).post(self.url, {
+            'group': str(self.group.pk), 'books': ['MAT', 'JHN'],
+            'start_date': str(today), 'end_date': str(today + timedelta(days=29)), **kwargs,
+        }, format='json')
+
+    def mark(self, client, chapter):
+        return client.put(f'/api/bible-chapters/{chapter}/')
+
+    def unmark(self, client, chapter):
+        return client.delete(f'/api/bible-chapters/{chapter}/')
+
+    def test_who_leads_manages_it_and_members_see_it(self):
+        self.assertEqual(self.create(self.as_beto).status_code, 400)
+        self.assertEqual(self.create(self.as_caro).status_code, 400)
+        response = self.create()
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self.create().status_code, 400)  # One for each group
+        url = f"{self.url}{response.data['id']}/"
+        for client, code in ((self.as_beto, 403), (self.as_caro, 404), (self.as_anonymous, 401)):
+            self.assertEqual(client.patch(url, {'books': ['MRK']}, format='json').status_code, code)
+            self.assertEqual(client.delete(url).status_code, code)
+        self.assertEqual(len(self.as_beto.get(self.url).data), 1)
+        self.assertEqual(self.as_caro.get(self.url).data, [])
+        other = ReadingGroup.objects.create(name='Otro', owner=self.ana)
+        self.assertEqual(self.as_ana.patch(url, {'group': str(other.pk)}, format='json').status_code, 400)
+        self.assertEqual(self.as_ana.delete(url).status_code, 204)
+
+    def test_books_and_dates_are_checked(self):
+        today = timezone.now().date()
+        for wrong in (
+            {'books': []}, {'books': ['XXX']}, {'books': ['MAT', 'MAT']}, {'end_date': str(today - timedelta(days=1))},
+            {'end_date': str(today + timedelta(days=400))},
+        ):
+            self.assertEqual(self.create(**wrong).status_code, 400, wrong)
+        plan = self.create().data
+        response = self.as_ana.patch(f"{self.url}{plan['id']}/", {'end_date': str(today - timedelta(days=5))}, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_marked_chapters_count_for_each_member(self):
+        self.mark(self.as_beto, 'MAT.1')  # Before the plan: it doesn't count
+        self.create()
+        self.assertEqual(self.as_beto.get(self.url).data[0]['read'], [])
+        for chapter in ('MAT.1', 'MAT.1', 'JHN.21', 'JHN.22', 'MRK.1', 'MAT.intro'):
+            self.assertEqual(self.mark(self.as_beto, chapter).status_code, 200)
+        self.mark(self.as_ana, 'MAT.2')
+        self.mark(self.as_caro, 'MAT.3')
+        plan = self.as_beto.get(self.url).data[0]
+        self.assertCountEqual(plan['read'], ['MAT.1', 'JHN.21'])
+        self.assertCountEqual(plan['progress'], [{'user': self.ana.pk, 'count': 1}, {'user': self.beto.pk, 'count': 2}])
+        self.group.remove_member(self.beto)
+        self.assertEqual(self.as_ana.get(self.url).data[0]['progress'], [{'user': self.ana.pk, 'count': 1}])
+
+    def test_taking_back_keeps_what_was_read_before_the_plan(self):
+        self.mark(self.as_beto, 'MAT.1')
+        self.create()
+        for chapter in ('MAT.1', 'MAT.2'):
+            self.mark(self.as_beto, chapter)
+            self.assertEqual(self.unmark(self.as_beto, chapter).status_code, 204)
+        self.assertEqual(self.as_beto.get(self.url).data[0]['read'], [])
+        self.assertEqual(list(self.as_beto.get('/api/bible-chapters/').data), ['MAT.1'])
+
+    def test_changing_the_books_keeps_what_still_counts(self):
+        plan = self.create().data
+        self.mark(self.as_beto, 'MAT.1')
+        self.mark(self.as_beto, 'JHN.1')
+        self.as_ana.patch(f"{self.url}{plan['id']}/", {'books': ['JHN', 'ACT']}, format='json')
+        self.assertEqual(self.as_beto.get(self.url).data[0]['read'], ['JHN.1'])
+
+
+class PrayerAudienceTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.caro, self.dani = self.create_user('caro'), self.create_user('dani')
+        self.as_caro, self.as_dani = self.client_for(self.caro), self.client_for(self.dani)
+        Friendship.objects.create(from_user=self.beto, to_user=self.ana, accepted=True)
+        self.group = ReadingGroup.objects.create(name='Juntas', owner=self.ana)
+        self.group.members.add(self.ana, self.caro)
+
+    def ask(self, visibility, client=None, **data):
+        return (client or self.as_ana).post('/api/prayers/', {'title': visibility, 'visibility': visibility, **data}, format='json')
+
+    def seen(self, client):
+        return {prayer['title'] for prayer in client.get('/api/prayers/').data}
+
+    def test_each_request_reaches_only_who_was_chosen(self):
+        ids = {name: self.ask(name).data['id'] for name in ('everyone', 'friends', 'private')}
+        response = self.ask('group', group=str(self.group.pk))
+        self.assertEqual((response.status_code, response.data['group_name']), (201, 'Juntas'))
+        ids['group'] = response.data['id']
+        everyone = {'everyone'}
+        for client, titles in (
+            (self.as_ana, set(ids)), (self.as_beto, everyone | {'friends'}), (self.as_caro, everyone | {'group'}),
+            (self.as_dani, everyone), (self.as_anonymous, everyone),
+        ):
+            self.assertEqual(self.seen(client), titles)
+            for name, pk in ids.items():
+                self.assertEqual(client.get(f'/api/prayers/{pk}/').status_code, 200 if name in titles else 404)
+        self.assertEqual(self.as_dani.post(f"/api/prayers/{ids['group']}/pray/").status_code, 404)
+        self.assertEqual(self.as_caro.post(f"/api/prayers/{ids['group']}/pray/").status_code, 200)
+        # Nor in what their people see that they did
+        activity = lambda client: {event['text'] for event in client.get('/api/activity/').data if event['type'] == 'prayer'}
+        self.assertEqual(activity(self.as_beto), everyone | {'friends'})
+        self.assertEqual(activity(self.as_caro), everyone | {'group'})
+
+    def test_only_for_the_groups_they_are_in(self):
+        self.assertEqual(self.ask('group').status_code, 400)
+        self.assertEqual(self.ask('group', client=self.as_beto, group=str(self.group.pk)).status_code, 400)
+        # Without choosing the group, it isn't kept
+        self.assertIsNone(self.ask('friends', group=str(self.group.pk)).data['group'])
+
+    def test_leaving_or_deleting_the_group(self):
+        self.ask('group', client=self.as_caro, group=str(self.group.pk))
+        self.assertEqual(self.seen(self.as_ana), {'group'})
+        self.group.remove_member(self.caro)
+        self.assertEqual((self.seen(self.as_ana), self.seen(self.as_caro)), (set(), {'group'}))
+        self.group.delete()
+        self.assertEqual((self.seen(self.as_ana), self.seen(self.as_caro)), (set(), {'group'}))
+
+    def test_the_audience_can_change(self):
+        url = f"/api/prayers/{self.ask('everyone').data['id']}/"
+        self.assertEqual(self.as_beto.patch(url, {'visibility': 'private'}, format='json').status_code, 403)
+        response = self.as_ana.patch(url, {'visibility': 'group', 'group': str(self.group.pk)}, format='json')
+        self.assertEqual(response.data['group'], self.group.pk)
+        self.assertEqual((self.seen(self.as_dani), self.seen(self.as_caro)), (set(), {'everyone'}))
+        self.assertEqual(self.as_ana.patch(url, {'is_answered': True}, format='json').data['visibility'], 'group')
+        self.assertIsNone(self.as_ana.patch(url, {'visibility': 'private'}, format='json').data['group'])
+
+    def test_who_prayed_hears_of_the_answer(self):
+        url = f"/api/prayers/{self.ask('friends').data['id']}/"
+        self.assertNotIn('prayed_by', self.as_ana.get(url).data)
+        self.as_beto.post(f'{url}pray/')
+        self.as_ana.post(f'{url}pray/')
+        news = lambda client: [item['text'] for item in client.get('/api/notifications/').data if item['type'] == 'prayer_answered']
+        self.assertEqual(news(self.as_beto), [])
+        self.as_ana.patch(url, {'is_answered': True}, format='json')
+        self.assertEqual((news(self.as_beto), news(self.as_ana), news(self.as_caro)), (['friends'], [], []))
+        self.as_ana.patch(url, {'visibility': 'private'}, format='json')
+        self.assertEqual(news(self.as_beto), [])
 
 
 class PrayerRequestTests(PermissionsTestCase):
@@ -862,6 +1125,101 @@ class AvatarTests(FilesTestCase):
         self.assertFalse(self.ana.avatar)
 
 
+class BannerTests(AvatarTests):
+    """The same rules as the photo, with another shape"""
+    url = '/api/accounts/banner/'
+
+    def send(self, photo):
+        return self.as_ana.post(self.url, {'banner': photo}, format='multipart')
+
+    def test_the_photo_is_drawn_again_without_its_details(self):
+        exif = Image.Exif()
+        exif[0x010E] = 'mi casa'
+        response = self.send(self.photo(exif=exif))
+        self.assertTrue(response.data['banner'].startswith('http://testserver/media/banners/'))
+        self.ana.refresh_from_db()
+        with Image.open(self.ana.banner) as image:
+            self.assertEqual((image.format, image.size, len(image.getexif())), ('JPEG', (1200, 480), 0))
+
+    def test_changing_or_removing_it_deletes_the_file(self):
+        storage = User.banner.field.storage
+        names = []
+        for _ in range(2):
+            self.send(self.photo())
+            self.ana.refresh_from_db()
+            names.append(self.ana.banner.name)
+        self.assertEqual([storage.exists(name) for name in names], [False, True])
+        self.assertIsNone(self.as_ana.delete(self.url).data['banner'])
+        self.assertFalse(storage.exists(names[1]))
+
+
+class ProfilePageTests(PermissionsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.caro = self.create_user('caro')
+        self.as_caro = self.client_for(self.caro)
+        Friendship.objects.create(from_user=self.ana, to_user=self.beto, accepted=True)
+        self.url = f'/api/accounts/{self.ana.pk}/pinned/'
+
+    def pin(self, **data):
+        return self.as_ana.put('/api/accounts/pinned/', data, format='json')
+
+    def test_pinned_books_reach_only_who_was_chosen(self):
+        first, second = self.create_document(), self.create_document(is_public=True)
+        response = self.pin(documents=[str(second.pk), str(first.pk)])
+        self.assertEqual(response.data['visibility'], 'friends')
+        self.assertEqual([book['id'] for book in response.data['books']], [str(second.pk), str(first.pk)])
+        for visibility, seen in (('everyone', (2, 2)), ('friends', (2, 0)), ('private', (0, 0))):
+            self.assertEqual(len(self.pin(visibility=visibility).data['books']), 2)
+            self.assertEqual(tuple(len(client.get(self.url).data['books']) for client in (self.as_beto, self.as_caro)), seen)
+        self.assertEqual(self.as_caro.get(self.url).data, {'books': []})
+        self.assertEqual(self.as_anonymous.get(self.url).status_code, 401)
+
+    def test_a_pinned_book_does_not_give_access_to_it(self):
+        document = self.create_document()
+        self.pin(documents=[str(document.pk)], visibility='everyone')
+        book = self.as_caro.get(self.url).data['books'][0]
+        self.assertEqual((book['name'], book['id'], book['cover_url']), ('Libro', None, None))
+
+    def test_only_books_they_can_open_and_no_more_than_five(self):
+        document = self.create_document()
+        self.assertEqual(self.as_beto.put('/api/accounts/pinned/', {'documents': [str(document.pk)]}, format='json').status_code, 400)
+        self.assertEqual(self.pin(documents=[str(self.create_document().pk) for _ in range(6)]).status_code, 400)
+        self.assertEqual(len(self.pin(documents=[str(document.pk)] * 2).data['books']), 1)
+        self.assertEqual(self.pin(documents=[]).data['books'], [])
+
+    def test_posts_reach_only_who_was_chosen(self):
+        ids = {
+            visibility: self.as_ana.post('/api/posts/', {'content': 'hola', 'visibility': visibility}, format='json').data['id']
+            for visibility in ('everyone', 'friends', 'private')
+        }
+        for client, count in ((self.as_ana, 3), (self.as_beto, 2), (self.as_caro, 1), (self.as_anonymous, 1)):
+            self.assertEqual(len(client.get('/api/posts/').data), count)
+        for post in ids.values():
+            self.as_ana.post('/api/comments/', {'post': post, 'content': 'algo'}, format='json')
+        self.assertEqual(len(self.as_caro.get('/api/comments/').data), 1)
+        self.assertEqual(self.as_caro.post(f"/api/posts/{ids['friends']}/like/").status_code, 404)
+        comment = {'post': ids['friends'], 'content': 'algo'}
+        self.assertEqual(self.as_caro.post('/api/comments/', comment, format='json').status_code, 400)
+        self.assertEqual(self.as_beto.post('/api/comments/', comment, format='json').status_code, 201)
+
+    def test_the_activity_of_one_person(self):
+        for visibility in ('friends', 'private'):
+            self.as_ana.post('/api/posts/', {'content': visibility, 'visibility': visibility}, format='json')
+        url = f'/api/activity/?user={self.ana.pk}'
+        self.assertEqual([event['text'] for event in self.as_ana.get(url).data], ['private', 'friends'])
+        self.assertEqual([event['text'] for event in self.as_beto.get(url).data], ['friends'])
+        self.assertEqual(self.as_caro.get(url).status_code, 404)
+        self.assertEqual(self.as_ana.get('/api/activity/?user=x').status_code, 400)
+        self.assertEqual(self.as_ana.get('/api/activity/').data, [])
+
+    def test_the_favorite_author_is_on_the_profile(self):
+        self.as_ana.put('/api/accounts/profile/', {'favorite_author': 'C. S. Lewis'}, format='json')
+        person = self.as_caro.get(f'/api/accounts/{self.ana.pk}/').data
+        self.assertEqual(person['favorite_author'], 'C. S. Lewis')
+        self.assertNotIn('email', person)
+
+
 class FriendReadingTests(PermissionsTestCase):
     def setUp(self):
         super().setUp()
@@ -950,7 +1308,7 @@ class DocumentFileTests(FilesTestCase):
         self.assertEqual(self.as_anonymous.get(url).status_code, 404)
 
 
-def make_epub(cover=None, version=3):
+def make_epub(cover=None, version=3, description=''):
     """A small EPUB with its title, two authors and, maybe, a cover"""
     if cover is None:
         image = io.BytesIO()
@@ -969,6 +1327,7 @@ def make_epub(cover=None, version=3):
         file.writestr('OEBPS/content.opf', (
             '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata>'
             '<dc:title> El  título </dc:title><dc:creator>Marta Ruiz</dc:creator><dc:creator>Luis Gil</dc:creator>'
+            f'<dc:description>{escape(description)}</dc:description>'
             f'<meta name="cover" content="img"/></metadata><manifest>{item}</manifest></package>'
         ))
         file.writestr('OEBPS/imágenes/uno.png', cover)
@@ -989,6 +1348,11 @@ class BookDetailsTests(FilesTestCase):
             with Image.open(io.BytesIO(content)) as cover:
                 self.assertEqual((cover.format, cover.size), ('JPEG', (480, 720)))
             self.assertEqual(self.read(data['file'])[1][:2], b'PK')
+
+    def test_the_description_keeps_only_its_words(self):
+        data = self.upload_book(description='<p>Fe &amp; <b>obras</b></p><p>Otra   línea</p><script></script>')
+        self.assertEqual(data['description'], 'Fe & obras\nOtra línea')
+        self.assertEqual(self.upload_book()['description'], '')
 
     def test_a_chosen_name_is_kept_and_only_the_owner_edits_it(self):
         data = self.upload_book(name='Mi libro')
@@ -1086,6 +1450,54 @@ class LibraryTests(PermissionsTestCase):
         self.assertEqual(self.as_beto.get(url).data['books'], [])
 
 
+class BookmarkTests(PermissionsTestCase):
+    url = '/api/bookmarks/'
+
+    def setUp(self):
+        super().setUp()
+        self.book = self.create_document()
+        self.place = {'document': str(self.book.id), 'chapter_number': 3, 'position': 450, 'label': 'Capítulo 3', 'text': 'Una frase'}
+        self.passage = {'bible_id': 'abc', 'chapter_id': 'JHN.3', 'label': 'Juan 3'}
+
+    def save(self, data, client=None):
+        return (client or self.as_ana).post(self.url, data, format='json')
+
+    def test_books_and_the_bible(self):
+        self.assertEqual(self.save(self.place).status_code, 201)
+        self.assertEqual(self.save(self.passage).status_code, 201)
+        saved = self.as_ana.get(self.url).data
+        self.assertEqual([item['label'] for item in saved], ['Juan 3', 'Capítulo 3'])
+        self.assertEqual((saved[1]['chapter_number'], saved[1]['position'], saved[1]['text']), (3, 450, 'Una frase'))
+
+    def test_the_same_place_is_saved_once(self):
+        first = self.save(self.place).data['id']
+        self.assertEqual(self.save(self.place).data['id'], first)
+        self.assertNotEqual(self.save({**self.place, 'position': 451}).data['id'], first)
+        passage = self.save(self.passage).data['id']
+        self.assertEqual(self.save({**self.passage, 'bible_id': 'other'}).data['id'], passage)
+        self.assertEqual(len(self.as_ana.get(self.url).data), 3)
+
+    def test_they_are_private(self):
+        url = f"{self.url}{self.save(self.passage).data['id']}/"
+        self.assertEqual(self.as_beto.get(self.url).data, [])
+        self.assertEqual(self.as_beto.delete(url).status_code, 404)
+        self.assertEqual(self.save(self.passage, self.as_beto).status_code, 201)
+        self.assertEqual(self.as_anonymous.get(self.url).status_code, 401)
+        self.assertEqual(self.as_ana.delete(url).status_code, 204)
+        self.assertEqual(self.as_ana.get(self.url).data, [])
+
+    def test_only_in_books_the_user_can_open(self):
+        self.assertEqual(self.save(self.place, self.as_beto).status_code, 400)
+        self.book.collaborators.add(self.beto)
+        self.assertEqual(self.save(self.place, self.as_beto).status_code, 201)
+        self.book.collaborators.remove(self.beto)
+        self.assertEqual(self.as_beto.get(self.url).data, [])
+
+    def test_needs_one_valid_place(self):
+        for data in ({'label': 'x'}, {**self.place, **self.passage}, {**self.place, 'position': 1001}, {'bible_id': 'abc', 'label': 'x'}):
+            self.assertEqual(self.save(data).status_code, 400)
+
+
 class TranslationTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='lector', email='lector@example.test', password='test-pass')
@@ -1126,3 +1538,165 @@ class TranslationTests(APITestCase):
         self.assertEqual(self.client.post('/api/translate/', {'texts': ['x' * 9000]}, format='json').status_code, 400)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post('/api/translate/', {'texts': ['hello']}, format='json').status_code, 401)
+
+
+@override_settings(EMAIL_HOST='smtp.example.test', DEFAULT_FROM_EMAIL='Strahan <avisos@example.test>', APP_URL='https://strahan.test')
+class EmailNoticesTests(PermissionsTestCase):
+    """Ana leads the group. Beto and Caro are in it"""
+    def setUp(self):
+        super().setUp()
+        self.group = ReadingGroup.objects.create(name='Juntas\nlos jueves', owner=self.ana)
+        self.group.members.add(self.ana, self.beto, self.create_user('caro'))
+        self.create_user('dani')
+        self.now = timezone.now()
+
+    def create(self, starts_in, announced_ago=timedelta(hours=1), **kwargs):
+        return Meeting.objects.create(
+            group=self.group, starts_at=self.now + starts_in, announced_at=self.now - announced_ago, **kwargs
+        )
+
+    def run_command(self):
+        """Who got an email, with its subject"""
+        mail.outbox = []
+        call_command('send_notices', stdout=io.StringIO())
+        return sorted((message.to[0].split('@')[0], message.subject) for message in mail.outbox)
+
+    def test_members_get_each_meeting_once(self):
+        self.create(timedelta(days=5), place='Casa de Ana', reading='Juan 3')
+        news = [('beto', 'Reunión de Juntas los jueves'), ('caro', 'Reunión de Juntas los jueves')]
+        self.assertEqual(self.run_command(), news)
+        for text in ('Casa de Ana', 'Juan 3', f'https://strahan.test/groups/{self.group.pk}#reunion'):
+            self.assertIn(text, mail.outbox[0].body)
+        self.assertEqual(self.run_command(), [])
+        # A new place is news, once there was time to correct it
+        Meeting.objects.update(announced_at=self.now)
+        self.assertEqual(self.run_command(), [])
+        Meeting.objects.update(announced_at=self.now - timedelta(minutes=10))
+        self.assertEqual(self.run_command(), news)
+
+    def test_they_are_reminded_the_day_before(self):
+        meeting = self.create(timedelta(days=5), timedelta(days=3))
+        self.run_command()
+        Meeting.objects.update(starts_at=self.now + timedelta(hours=20))
+        self.assertEqual({subject for _, subject in self.run_command()}, {'Recordatorio: reunión de Juntas los jueves'})
+        self.assertEqual(self.run_command(), [])
+        meeting.delete()
+        self.create(timedelta(hours=20), timedelta(days=3))  # Never emailed: one is enough
+        self.assertEqual({subject for _, subject in self.run_command()}, {'Reunión de Juntas los jueves'})
+        self.assertEqual(self.run_command(), [])
+        self.create(-timedelta(hours=1), timedelta(days=3))
+        self.assertEqual(self.run_command(), [])
+
+    def test_whoever_turned_them_off_gets_none(self):
+        self.assertTrue(self.as_beto.get('/api/accounts/profile/').data['email_notices'])
+        self.assertEqual(self.as_beto.put('/api/accounts/profile/', {'email_notices': False}, format='json').status_code, 200)
+        self.assertNotIn('email_notices', self.as_ana.get(f'/api/accounts/{self.beto.pk}/').data)
+        self.create(timedelta(days=5))
+        self.assertEqual([name for name, _ in self.run_command()], ['caro'])
+
+    def test_the_time_is_the_one_of_who_leads(self):
+        response = self.as_ana.post('/api/meetings/', {
+            'group': str(self.group.pk), 'starts_at': '2099-01-03T00:30:00Z', 'time_zone': 'America/Bogota',
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        for zone, text in (
+            ('America/Bogota', 'viernes 2 de enero, 19:30 (hora de Bogota)'),
+            ('Nowhere/../x', 'sábado 3 de enero, 00:30 (hora de UTC)'), ('', 'sábado 3 de enero, 00:30 (hora de UTC)'),
+        ):
+            if zone != 'America/Bogota':
+                Meeting.objects.update(time_zone=zone)
+            Meeting.objects.update(emailed_for=None, announced_at=self.now - timedelta(hours=1))
+            self.run_command()
+            self.assertIn(text, mail.outbox[0].body)
+
+    def test_a_failure_is_tried_again(self):
+        self.create(timedelta(days=5))
+        with mock.patch('django.core.mail.backends.locmem.EmailBackend.open', side_effect=OSError):
+            self.assertRaises(OSError, self.run_command)
+        with mock.patch('django.core.mail.EmailMessage.send', side_effect=OSError), self.assertLogs('api', 'ERROR'):
+            self.assertEqual(self.run_command(), [])
+        self.assertEqual(len(self.run_command()), 2)
+
+    def test_it_needs_its_settings(self):
+        self.create(timedelta(days=5))
+        with override_settings(EMAIL_HOST=''):
+            self.assertEqual(self.run_command(), [])
+        with override_settings(DEFAULT_FROM_EMAIL=''):
+            self.assertRaises(CommandError, self.run_command)
+
+
+@override_settings(EMAIL_HOST='smtp.example.test', DEFAULT_FROM_EMAIL='Strahan <avisos@example.test>', APP_URL='https://strahan.test')
+class PasswordResetTests(PermissionsTestCase):
+    NEW_PASSWORD = 'otra-clave-larga'
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()  # It counts the requests
+        # Sends at once instead of in the background
+        thread = mock.patch('api.password_reset.Thread', lambda target, args: mock.Mock(start=lambda: target(*args)))
+        thread.start()
+        self.addCleanup(thread.stop)
+
+    def request(self, email='ana@example.test'):
+        return self.as_anonymous.post('/api/auth/password-reset/', {'email': email}, format='json')
+
+    def get_link(self):
+        self.assertEqual(self.request().status_code, 204)
+        uid, token = re.search(r'https://strahan.test/reset-password#(.+)/(.+)', mail.outbox[-1].body).groups()
+        return {'uid': uid, 'token': token}
+
+    def confirm(self, link, password=NEW_PASSWORD):
+        return self.as_anonymous.post('/api/auth/password-reset/confirm/', {**link, 'password': password}, format='json').status_code
+
+    def login(self, password):
+        return self.as_anonymous.post('/api/auth/login/', {'email': 'ana@example.test', 'password': password}, format='json')
+
+    def test_the_link_changes_the_password_once(self):
+        link = self.get_link()
+        self.assertEqual(mail.outbox[0].to, ['ana@example.test'])
+        for password in ('corta', '1234567890123', 'password', ''):
+            self.assertEqual(self.confirm(link, password), 400)
+        self.assertEqual(self.confirm(link), 204)
+        self.assertEqual(self.confirm(link), 410)
+        self.assertEqual(self.login(self.NEW_PASSWORD).status_code, 200)
+        self.assertEqual(self.login('test-pass').status_code, 401)
+        self.beto.refresh_from_db()
+        self.assertTrue(self.beto.check_password('test-pass'))
+
+    def test_a_new_password_signs_out_every_device(self):
+        tokens, device = self.login('test-pass').data, APIClient()
+        device.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        self.assertEqual(device.get('/api/meetings/').status_code, 200)
+        self.confirm(self.get_link())
+        self.assertEqual(device.get('/api/meetings/').status_code, 401)
+        renewed = device.post('/api/auth/refresh/', {'refresh': tokens['refresh']}, format='json')
+        if renewed.status_code == 200:
+            device.credentials(HTTP_AUTHORIZATION=f"Bearer {renewed.data['access']}")
+            self.assertEqual(device.get('/api/meetings/').status_code, 401)
+
+    def test_other_links_do_not_work(self):
+        link = self.get_link()
+        other = urlsafe_base64_encode(force_bytes(self.beto.pk))
+        for wrong in ({**link, 'token': 'x'}, {**link, 'uid': other}, {**link, 'uid': '%%'}, {**link, 'uid': 'eA'}, {}):
+            self.assertEqual(self.confirm(wrong), 410)
+        with mock.patch.object(default_token_generator, '_now', return_value=datetime.now() + timedelta(minutes=61)):
+            self.assertEqual(self.confirm(link), 410)
+        self.assertEqual(self.confirm(link), 204)
+
+    def test_it_does_not_tell_who_has_an_account(self):
+        User.objects.filter(pk=self.beto.pk).update(is_active=False)
+        for email in ('nadie@example.test', 'beto@example.test'):
+            self.assertEqual(self.request(email).status_code, 204)
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(self.request('no es un correo').status_code, 400)
+        self.assertEqual(self.request('ANA@example.test').status_code, 204)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_nobody_can_flood_an_inbox(self):
+        codes = [self.request(email).status_code for email in ('ana@example.test', 'Ana@example.test', 'ana@example.test ', 'ana@example.test')]
+        self.assertEqual(codes, [204, 204, 204, 429])
+        self.assertEqual(self.request('nadie@example.test').status_code, 204)
+
+    def test_it_needs_the_email_settings(self):
+        with override_settings(EMAIL_HOST=''):
+            self.assertEqual(self.request().status_code, 503)

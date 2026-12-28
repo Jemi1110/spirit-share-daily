@@ -2,21 +2,35 @@ import { useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Check, HandHeart, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { GroupAudienceMenu } from '@/components/AudienceMenu';
 import { PersonAvatar } from '@/components/PersonAvatar';
 import { PersonLink } from '@/components/PersonLink';
 import { Button } from '@/components/ui/button';
 import { usePrayerMutations, usePrayers } from '@/hooks/usePrayers';
 import { useProfile } from '@/hooks/useProfile';
+import { cn } from '@/lib/utils';
 import { getToken } from '@/services/api';
+import { getAudience } from '@/utils/audience';
 import { plural } from '@/utils/format';
 
-export const Prayers = ({ onAsk }: { onAsk: () => void }) => {
+interface PrayersProps {
+  onAsk: () => void;
+  /** Shows only what was asked in that group */
+  groupId?: string;
+}
+
+/** What the user can pray for: everything they can see, or only what a group asks */
+export const Prayers = ({ onAsk, groupId }: PrayersProps) => {
   const navigate = useNavigate();
-  const { data: prayers, isError, refetch } = usePrayers();
+  const { data: allPrayers, isError, refetch } = usePrayers();
   const { data: profile } = useProfile();
-  const { pray, answer, remove } = usePrayerMutations();
-  const [showAnswered, setShowAnswered] = useState(false);
+  const { pray, answer, setAudience, remove } = usePrayerMutations();
+  // Notices open the page on the answered ones
+  const [searchParams] = useSearchParams();
+  const [chosen, setShowAnswered] = useState<boolean | null>(null);
+  const showAnswered = chosen ?? searchParams.has('respondidas');
+  const prayers = groupId ? allPrayers?.filter(prayer => prayer.group === groupId) : allPrayers;
 
   const sorted = [...(prayers || [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const answered = sorted.filter(prayer => prayer.is_answered);
@@ -24,8 +38,11 @@ export const Prayers = ({ onAsk }: { onAsk: () => void }) => {
   const shown = showAnswered ? answered : pending;
 
   return (
-    <section aria-labelledby="prayers-title" className="surface lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
-      <h2 id="prayers-title" className="text-xl font-medium tracking-tight">Oremos por</h2>
+    <section aria-labelledby="prayers-title" className={cn('surface', !groupId && 'lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto')}>
+      <div className="flex min-h-9 items-center justify-between gap-4">
+        <h2 id="prayers-title" className="text-xl font-medium tracking-tight">Oremos por</h2>
+        {!!prayers?.length && <Button variant="outline" size="sm" onClick={onAsk}><HandHeart />Pedir oración</Button>}
+      </div>
       {!prayers && !isError && <p role="status" className="mt-4 text-muted-foreground">Cargando…</p>}
       {isError && (
         <div className="mt-4 space-y-3">
@@ -53,9 +70,11 @@ export const Prayers = ({ onAsk }: { onAsk: () => void }) => {
               <p className="text-muted-foreground">
                 {showAnswered
                   ? 'Cuando alguien marque su petición como respondida, la verás aquí para dar gracias.'
-                  : 'No hay peticiones por ahora. Si llevas algo en el corazón, compártelo.'}
+                  : groupId
+                    ? 'Lo que pidan aquí solo lo verán las personas del grupo.'
+                    : 'No hay peticiones por ahora. Si llevas algo en el corazón, compártelo.'}
               </p>
-              {!showAnswered && <Button variant="outline" onClick={onAsk}><HandHeart />Pedir oración</Button>}
+              {!showAnswered && prayers.length === 0 && <Button variant="outline" onClick={onAsk}><HandHeart />Pedir oración</Button>}
             </div>
           )}
         </>
@@ -64,6 +83,7 @@ export const Prayers = ({ onAsk }: { onAsk: () => void }) => {
       <ul className="divide-y divide-border">
         {shown.map(prayer => {
           const isMine = prayer.user.id === profile?.id;
+          const audience = getAudience(prayer);
           return (
             <li key={prayer.id} className="py-5 last:pb-0">
               <div className="flex items-center gap-3">
@@ -104,6 +124,16 @@ export const Prayers = ({ onAsk }: { onAsk: () => void }) => {
                 ))}
                 {prayer.prayer_count > 0 && (
                   <span className="text-muted-foreground">{plural(prayer.prayer_count, 'persona oró', 'personas oraron')}</span>
+                )}
+                {isMine ? (
+                  <div className="-ml-3 min-w-0">
+                    <GroupAudienceMenu value={prayer} disabled={setAudience.isPending} onChange={({ visibility, group }) => setAudience.mutate({ id: prayer.id, visibility, group })} />
+                  </div>
+                ) : !groupId && prayer.visibility !== 'everyone' && (
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                    <audience.Icon aria-hidden className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{prayer.visibility === 'friends' ? 'Para sus amigos' : audience.label}</span>
+                  </span>
                 )}
               </div>
             </li>

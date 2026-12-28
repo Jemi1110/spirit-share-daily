@@ -15,7 +15,7 @@ class UserAdmin(BaseUserAdmin):
     ordering = ('-date_joined',)
     
     fieldsets = BaseUserAdmin.fieldsets + (
-        ('Profile Info', {'fields': ('bio', 'avatar', 'followers')}),
+        ('Profile Info', {'fields': ('bio', 'avatar', 'banner', 'favorite_author', 'followers')}),
     )
 
 # Bible Version Admin
@@ -79,7 +79,7 @@ class StudyMaterialAdmin(admin.ModelAdmin):
 # Prayer Request Admin
 @admin.register(PrayerRequest)
 class PrayerRequestAdmin(admin.ModelAdmin):
-    list_display = ('title', 'user', 'is_answered', 'created_at', 'prayer_count')
+    list_display = ('title', 'user', 'visibility', 'is_answered', 'created_at', 'prayer_count')
     list_filter = ('is_answered', 'created_at', 'answered_at')
     search_fields = ('title', 'description', 'user__username')
     ordering = ('-created_at',)

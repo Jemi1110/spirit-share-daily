@@ -190,6 +190,19 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Key of api.bible, used by api/bible_proxy.py. Get your own at https://scripture.api.bible
 BIBLE_API_KEY = os.environ.get('BIBLE_API_KEY', '')
 
+# Email, used by api/management/commands/send_notices.py and api/password_reset.py. Without EMAIL_HOST nothing is sent
+EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT') or 587)
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_SSL = EMAIL_PORT == 465
+EMAIL_USE_TLS = not EMAIL_USE_SSL
+EMAIL_TIMEOUT = 20
+# The provider only accepts an address that was verified there: "Strahan <avisos@strahan.example>"
+DEFAULT_FROM_EMAIL = os.environ.get('EMAIL_FROM', '')
+# Where the links of the emails go
+APP_URL = (os.environ.get('APP_URL') or 'http://localhost:8080').rstrip('/')
+
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',
@@ -207,6 +220,10 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=5),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
+    'CHECK_REVOKE_TOKEN': True,  # A new password signs out every device
 }
 
 AUTH_USER_MODEL = 'api.User'
+
+# How long the link to choose a new password works, in seconds
+PASSWORD_RESET_TIMEOUT = 60 * 60
