@@ -400,22 +400,34 @@ class FriendshipViewSet(mixins.DestroyModelMixin, viewsets.GenericViewSet):
         return Response(self.person(friendship))
 
 class DevotionalDayViewSet(viewsets.ViewSet):
-    """Who did their devotional today, among the user and the people they read with"""
+    """Who did their devotional and who read today, among the user and the people they read with"""
     permission_classes = [IsAuthenticated]
+
+    # Opening a book by mistake is not reading
+    MIN_READING_SECONDS = 60
 
     def summary(self, today):
         request = self.request
         user = request.user
         companions = Friendship.companions_of(user).order_by('username')
         done = set(DevotionalDay.objects.filter(date=today, user__in=[user, *companions]).values_list('user_id', flat=True))
-        nudged = set(user.nudges_sent.filter(date=today).values_list('to_user_id', flat=True))
+        read = set(ReadingDay.objects.filter(
+            date=today, user__in=companions, seconds__gte=self.MIN_READING_SECONDS
+        ).values_list('user_id', flat=True))
+        nudged = set(user.nudges_sent.filter(date=today).values_list('to_user_id', 'kind'))
+        nudged_by = lambda kind: list(user.nudges_received.filter(date=today, kind=kind).values_list('from_user__username', flat=True))
         return Response({
             'done': user.pk in done,
             'people': [
-                {'user': PublicUserSerializer(person, context={'request': request}).data, 'done': person.pk in done, 'nudged': person.pk in nudged}
+                {
+                    'user': PublicUserSerializer(person, context={'request': request}).data,
+                    'done': person.pk in done, 'nudged': (person.pk, Nudge.Kind.DEVOTIONAL) in nudged,
+                    'read': person.pk in read, 'read_nudged': (person.pk, Nudge.Kind.READING) in nudged,
+                }
                 for person in companions
             ],
-            'nudged_by': list(user.nudges_received.filter(date=today).values_list('from_user__username', flat=True)),
+            'nudged_by': nudged_by(Nudge.Kind.DEVOTIONAL),
+            'read_nudged_by': nudged_by(Nudge.Kind.READING),
         })
 
     def list(self, request):
@@ -433,7 +445,8 @@ class DevotionalDayViewSet(viewsets.ViewSet):
     def nudge(self, request):
         today = get_today(request.data.get('today'))
         other = get_object_or_404(Friendship.companions_of(request.user), pk=request.data.get('user'))
-        Nudge.objects.get_or_create(from_user=request.user, to_user=other, date=today)
+        kind = serializers.ChoiceField(Nudge.Kind.choices).run_validation(request.data.get('kind', Nudge.Kind.DEVOTIONAL))
+        Nudge.objects.get_or_create(from_user=request.user, to_user=other, date=today, kind=kind)
         return self.summary(today)
 
 def describe_person(user, request):
@@ -532,7 +545,7 @@ class NotificationViewSet(viewsets.ViewSet):
         for friendship in user.friend_requests_received.filter(accepted=False).select_related('from_user'):
             items.append({'type': 'friend_request', 'user': person(friendship, 'from_user'), 'created_at': friendship.created_at})
         for nudge in user.nudges_received.filter(created_at__gte=since).select_related('from_user'):
-            items.append({'type': 'nudge', 'user': person(nudge, 'from_user'), 'created_at': nudge.created_at})
+            items.append({'type': 'nudge', 'user': person(nudge, 'from_user'), 'created_at': nudge.created_at, 'kind': nudge.kind})
         book_notes = BookHighlightComment.objects.filter(highlight__user=user, created_at__gte=since).exclude(user=user)
         for note in book_notes.select_related('user', 'highlight'):
             items.append({

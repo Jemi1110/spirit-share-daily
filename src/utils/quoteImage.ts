@@ -1,4 +1,5 @@
 import { LOGO_BUBBLE, LOGO_FIRST_HALF, LOGO_FONT, LOGO_SECOND_HALF, LOGO_SIZE, LOGO_STROKE } from '@/utils/logo';
+import { BACKGROUNDS, FONTS, FORMATS, PHOTO_COLORS, POSITIONS, SIZES, type QuoteDesign } from '@/utils/quoteDesign';
 
 /** A verse or a phrase drawn as an image, to share it on social networks */
 export interface Quote {
@@ -9,23 +10,27 @@ export interface Quote {
   source?: string;
 }
 
-// Instagram's portrait size
-const WIDTH = 1080;
-const HEIGHT = 1350;
+/** A photo behind the text, darkened from 0 to 1 so that it can be read */
+export interface QuotePhoto {
+  image: ImageBitmap;
+  darkness: number;
+}
+
 const MARGIN = 96;
-const TEXT_TOP = 330;
-const TEXT_BOTTOM = HEIGHT - 300;
-const LOGO_WIDTH = 72;
-const MAX_FONT_SIZE = 84;
+const LOGO_HEIGHT = 72;
+const LOGO_GAP = 18;
+const LOGO_FONT_SIZE = 50;
+const LINE_HEIGHT = 1.2;
 const MIN_FONT_SIZE = 40;
+const MARK_FONT = '220px "Instrument Serif", Georgia, serif';
+const MARK_GAP = 44;
+const REFERENCE_HEIGHT = 60;
+const REFERENCE_PADDING = 16;
+const SOURCE_HEIGHT = 54;
+// Between the text and what is above and below it
+const TEXT_GAP = 64;
 
-const SERIF = '"Instrument Serif", Georgia, serif';
 const SANS = 'Geist, system-ui, sans-serif';
-
-const color = (name: string, fallback: string) => {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value ? `hsl(${value})` : fallback;
-};
 
 const wrap = (context: CanvasRenderingContext2D, text: string, width: number) => {
   const lines: string[] = [];
@@ -44,88 +49,136 @@ const wrap = (context: CanvasRenderingContext2D, text: string, width: number) =>
 };
 
 /** The largest size at which the text fits. Text too long for the smallest one is cut */
-const fitText = (context: CanvasRenderingContext2D, text: string) => {
-  const width = WIDTH - MARGIN * 2;
-  for (let size = MAX_FONT_SIZE; size >= MIN_FONT_SIZE; size -= 4) {
-    context.font = `${size}px ${SERIF}`;
+const fitText = (context: CanvasRenderingContext2D, text: string, width: number, height: number, maxSize: number, font: (size: number) => string) => {
+  for (let size = maxSize; size >= MIN_FONT_SIZE; size -= 4) {
+    context.font = font(size);
     const lines = wrap(context, text, width);
-    if (lines.length * size * 1.2 <= TEXT_BOTTOM - TEXT_TOP) return { size, lines };
+    const fits = lines.length * size * LINE_HEIGHT <= height && lines.every(line => context.measureText(line).width <= width);
+    if (fits) return { size, lines };
   }
   const size = MIN_FONT_SIZE;
-  context.font = `${size}px ${SERIF}`;
-  const maxLines = Math.floor((TEXT_BOTTOM - TEXT_TOP) / (size * 1.2));
-  const lines = wrap(context, text, width).slice(0, maxLines);
-  lines[maxLines - 1] = `${lines[maxLines - 1].replace(/[\s,.;:]*\S*$/, '')}…`;
-  return { size, lines };
+  context.font = font(size);
+  const maxLines = Math.floor(height / (size * LINE_HEIGHT));
+  const lines = wrap(context, text, width);
+  if (lines.length <= maxLines) return { size, lines };
+  const shown = lines.slice(0, maxLines);
+  shown[maxLines - 1] = `${shown[maxLines - 1].replace(/[\s,.;:]*\S*$/, '')}…`;
+  return { size, lines: shown };
 };
 
-export const drawQuoteImage = async (quote: Quote): Promise<Blob> => {
+/** Fills the image with the photo, cutting what is left over on the sides */
+const drawPhoto = (context: CanvasRenderingContext2D, { image, darkness }: QuotePhoto, width: number, height: number) => {
+  const scale = Math.max(width / image.width, height / image.height);
+  const [drawnWidth, drawnHeight] = [image.width * scale, image.height * scale];
+  context.drawImage(image, (width - drawnWidth) / 2, (height - drawnHeight) / 2, drawnWidth, drawnHeight);
+  context.fillStyle = `rgb(0 0 0 / ${darkness})`;
+  context.fillRect(0, 0, width, height);
+};
+
+export const drawQuoteImage = async (quote: Quote, design: QuoteDesign, photo?: QuotePhoto | null): Promise<Blob> => {
+  const { width, height, insetY } = FORMATS[design.format];
+  const { family, weight } = FONTS[design.font];
+  const textFont = (size: number) => `${weight} ${size}px ${family}`;
+  const nameFont = `600 ${LOGO_FONT_SIZE}px ${LOGO_FONT}`;
   await Promise.all([
-    document.fonts.load(`64px ${SERIF}`),
-    document.fonts.load(`500 32px ${SANS}`),
-    document.fonts.load(`600 50px ${LOGO_FONT}`),
+    document.fonts.load(textFont(64), quote.text),
+    document.fonts.load(MARK_FONT, '“'),
+    document.fonts.load(`500 40px ${SANS}`, quote.reference),
+    document.fonts.load(`400 32px ${SANS}`, quote.source),
+    document.fonts.load(nameFont),
   ]).catch(() => undefined);
 
   const canvas = document.createElement('canvas');
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
+  canvas.width = width;
+  canvas.height = height;
   const context = canvas.getContext('2d')!;
-  const ink = color('--ink', '#151513');
-  const paper = color('--paper', '#f5f5f2');
-  const brand = color('--brand', '#e1f52e');
+  const { colors } = BACKGROUNDS[design.background];
+  const { text, accent, onAccent } = photo ? PHOTO_COLORS : BACKGROUNDS[design.background];
+  const contentWidth = width - MARGIN * 2;
+  /** Where something that wide starts */
+  const getLeft = (itemWidth: number) => (design.align === 'center' ? (width - itemWidth) / 2 : MARGIN);
+  /** Letters have some space on their left: this places what is seen of them, not the space */
+  const fillText = (value: string, y: number) => {
+    const { actualBoundingBoxLeft: before, actualBoundingBoxRight: after } = context.measureText(value);
+    context.fillText(value, getLeft(before + after) + before, y);
+  };
 
-  context.fillStyle = ink;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
+  if (photo) {
+    drawPhoto(context, photo, width, height);
+  } else {
+    const gradient = context.createLinearGradient(0, 0, width, height);
+    colors.forEach((stop, index) => gradient.addColorStop(index, stop));
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+  }
 
+  // The logo: the bubble without the space around it, and the name centred on its height
+  const bubble = new Path2D(LOGO_BUBBLE);
+  const bubbleInset = 2;
+  const scale = LOGO_HEIGHT / (LOGO_SIZE - bubbleInset * 2);
+  context.font = nameFont;
+  context.letterSpacing = `${-0.03 * LOGO_FONT_SIZE}px`;
+  const name = context.measureText('Strahan');
+  const logoLeft = getLeft(LOGO_HEIGHT + LOGO_GAP + name.actualBoundingBoxLeft + name.actualBoundingBoxRight);
+  context.fillStyle = text;
+  context.fillText(
+    'Strahan',
+    logoLeft + LOGO_HEIGHT + LOGO_GAP + name.actualBoundingBoxLeft,
+    insetY + (LOGO_HEIGHT + name.actualBoundingBoxAscent - name.actualBoundingBoxDescent) / 2
+  );
+  context.letterSpacing = '0px';
   context.save();
-  context.translate(MARGIN, MARGIN - 16);
-  context.scale(LOGO_WIDTH / LOGO_SIZE, LOGO_WIDTH / LOGO_SIZE);
-  context.fillStyle = brand;
-  context.fill(new Path2D(LOGO_BUBBLE));
-  context.strokeStyle = ink;
+  context.translate(logoLeft, insetY);
+  context.scale(scale, scale);
+  context.translate(-bubbleInset, -bubbleInset);
+  context.fillStyle = accent;
+  context.fill(bubble);
+  context.strokeStyle = onAccent;
   context.lineWidth = LOGO_STROKE;
   context.lineCap = 'round';
   [LOGO_FIRST_HALF, LOGO_SECOND_HALF].forEach(path => context.stroke(new Path2D(path)));
   context.restore();
 
-  context.fillStyle = paper;
-  context.font = `600 50px ${LOGO_FONT}`;
-  context.textBaseline = 'alphabetic';
-  context.fillText('Strahan', MARGIN + LOGO_WIDTH + 18, MARGIN + 37);
-
-  // An opening quote mark, in the highlighter's colour
-  context.fillStyle = brand;
-  context.font = `220px ${SERIF}`;
-  context.fillText('“', MARGIN - 12, TEXT_TOP + 60);
-
-  const { size, lines } = fitText(context, quote.text);
-  const lineHeight = size * 1.2;
-  const blockHeight = lines.length * lineHeight;
-  const top = TEXT_TOP + (TEXT_BOTTOM - TEXT_TOP - blockHeight) / 2;
-  context.fillStyle = paper;
-  context.font = `${size}px ${SERIF}`;
-  lines.forEach((line, index) => context.fillText(line, MARGIN, top + size + index * lineHeight));
-
-  // The reference on a stroke of highlighter
+  // The reference on a stroke of highlighter, and the version or the author under it
+  const referenceTop = height - insetY - REFERENCE_HEIGHT - (quote.source ? SOURCE_HEIGHT : 0);
   context.font = `500 40px ${SANS}`;
-  const referenceWidth = context.measureText(quote.reference).width;
-  const referenceY = HEIGHT - MARGIN - 70;
-  context.fillStyle = brand;
-  context.fillRect(MARGIN - 14, referenceY - 40, Math.min(referenceWidth + 28, WIDTH - MARGIN * 2 + 28), 56);
-  context.fillStyle = ink;
-  context.fillText(quote.reference, MARGIN, referenceY, WIDTH - MARGIN * 2);
-
+  const referenceWidth = Math.min(context.measureText(quote.reference).width, contentWidth - REFERENCE_PADDING * 2);
+  const referenceLeft = getLeft(referenceWidth + REFERENCE_PADDING * 2);
+  context.fillStyle = accent;
+  context.fillRect(referenceLeft, referenceTop, referenceWidth + REFERENCE_PADDING * 2, REFERENCE_HEIGHT);
+  context.fillStyle = onAccent;
+  context.fillText(quote.reference, referenceLeft + REFERENCE_PADDING, referenceTop + 44, referenceWidth);
   if (quote.source) {
-    context.fillStyle = paper;
-    context.globalAlpha = 0.7;
-    context.font = `32px ${SANS}`;
-    context.fillText(quote.source, MARGIN, HEIGHT - MARGIN + 10, WIDTH - MARGIN * 2);
+    context.fillStyle = text;
+    context.globalAlpha = 0.75;
+    context.font = `400 32px ${SANS}`;
+    const sourceWidth = Math.min(context.measureText(quote.source).width, contentWidth);
+    context.fillText(quote.source, getLeft(sourceWidth), height - insetY, contentWidth);
     context.globalAlpha = 1;
   }
 
-  return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('No image'))), 'image/png'));
+  // The quote mark and the text move together
+  context.font = MARK_FONT;
+  const mark = context.measureText('“');
+  const markHeight = mark.actualBoundingBoxAscent + mark.actualBoundingBoxDescent;
+  const top = insetY + LOGO_HEIGHT + TEXT_GAP;
+  const available = referenceTop - TEXT_GAP - top;
+  const { size, lines } = fitText(context, quote.text, contentWidth, available - markHeight - MARK_GAP, SIZES[design.size].max, textFont);
+  const blockHeight = markHeight + MARK_GAP + lines.length * size * LINE_HEIGHT;
+  const blockTop = top + (available - blockHeight) * POSITIONS[design.position].share;
+  context.fillStyle = accent;
+  context.font = MARK_FONT;
+  fillText('“', blockTop + mark.actualBoundingBoxAscent);
+  context.fillStyle = text;
+  context.font = textFont(size);
+  lines.forEach((line, index) => fillText(line, blockTop + markHeight + MARK_GAP + size * 0.9 + index * size * LINE_HEIGHT));
+
+  // A photo as PNG is slow to make and weighs several times more
+  return new Promise((resolve, reject) => canvas.toBlob(
+    blob => (blob ? resolve(blob) : reject(new Error('No image'))), photo ? 'image/jpeg' : 'image/png', 0.92
+  ));
 };
 
 export const getQuoteText = (quote: Quote) => `«${quote.text}»\n${quote.reference}${quote.source ? ` (${quote.source})` : ''}`;
 
-export const getImageName = (quote: Quote) => `${quote.reference.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'cita'}.png`;
+export const getImageName = (quote: Quote, type: string) => `${quote.reference.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'cita'}.${type === 'image/jpeg' ? 'jpg' : 'png'}`;

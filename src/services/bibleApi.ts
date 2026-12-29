@@ -12,6 +12,13 @@ interface ApiVersion {
   language: { id: string; name: string; nameLocal: string };
 }
 
+/** With who holds its rights */
+export interface ApiVersionDetails extends ApiVersion {
+  copyright?: string;
+  /** HTML, often with the license */
+  info?: string;
+}
+
 interface ApiBook {
   id: string;
   name: string;
@@ -39,6 +46,7 @@ const get = async <T>(endpoint: string): Promise<T> => {
 
 export const externalBibleAPI = {
   getBibles: () => get<ApiVersion[]>('/bibles'),
+  getBiblesDetails: () => get<ApiVersionDetails[]>('/bibles?include-full-details=true'),
   getBooks: (bibleId: string) => get<ApiBook[]>(`/bibles/${bibleId}/books?include-chapters=true`),
   getChapter: (bibleId: string, chapterId: string) => get<ApiChapter>(
     `/bibles/${bibleId}/chapters/${chapterId}?content-type=html&include-notes=false&include-titles=true`

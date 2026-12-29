@@ -54,7 +54,7 @@ const Friends = () => {
       <div className="mx-auto mt-8 max-w-2xl space-y-8">
         <PageHeader
           title="Amigos"
-          description="Tus amigos ven si hiciste tu devocional, tu racha y los libros que lees. También pueden recordarte el devocional, y tú a ellos."
+          description="Tus amigos ven si hiciste tu devocional, si leíste hoy, tu racha y los libros que lees. También pueden recordarte leer o hacer el devocional, y tú a ellos."
         />
 
         <section className="space-y-3">

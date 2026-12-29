@@ -47,6 +47,9 @@ const fetchUploaded = (queryClient: QueryClient, documentId: string) => queryCli
   ...FOREVER,
 });
 
+/** "Español" for the ones the app knows, or as the language calls itself */
+export const getLanguageName = (language: { name: string; nameLocal: string }) => LANGUAGE_NAMES[language.name] || language.nameLocal || language.name;
+
 const LANGUAGE_NAMES: Record<string, string> = { Spanish: 'Español', English: 'Inglés' };
 export const UPLOADED_LANGUAGE = 'Tus Biblias';
 const FIRST_LANGUAGES = [UPLOADED_LANGUAGE, ...Object.values(LANGUAGE_NAMES)];
@@ -59,7 +62,7 @@ export const useBibleVersions = () => {
       id: version.id,
       name: version.nameLocal || version.name,
       abbreviation: version.abbreviationLocal || version.abbreviation,
-      language: LANGUAGE_NAMES[version.language.name] || version.language.nameLocal || version.language.name,
+      language: getLanguageName(version.language),
     })),
     ...FOREVER,
   });

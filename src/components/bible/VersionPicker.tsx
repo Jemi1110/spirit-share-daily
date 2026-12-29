@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { BibleVersion } from '@/hooks/useBible';
@@ -56,6 +57,9 @@ export const VersionPicker = ({ open, onOpenChange, versions, currentId, onSelec
               </ul>
             </section>
           ))}
+          <p className="px-3 py-3 text-sm">
+            <Link to="/credits" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">Derechos de cada versión</Link>
+          </p>
         </div>
       </DialogContent>
     </Dialog>

@@ -1,9 +1,11 @@
 import { subDays } from 'date-fns';
 import { ArrowRight, Check } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { NudgedBy, PeopleToday } from '@/components/home/PeopleToday';
 import { useBiblePlans } from '@/hooks/useBiblePlans';
 import { usePlans } from '@/hooks/usePlans';
 import { useChangeGoal, useReadingSummary } from '@/hooks/useReadingTime';
+import { useDevotionalDay } from '@/hooks/useSocial';
 import { cn } from '@/lib/utils';
 import { formatChapters, getPlanDay, getPlanName } from '@/utils/biblePlan';
 import { getToday, getTodayTarget, toDateString } from '@/utils/readingPlan';
@@ -12,10 +14,11 @@ const GOALS = [5, 10, 15, 20, 30, 45, 60];
 const WEEK_DAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 const WEEK_DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
-/** Daily goal, the week and the streak */
+/** Daily goal, the week, the streak and whether the user's people read today */
 export const ReadingToday = () => {
   const { data: summary } = useReadingSummary();
   const changeGoal = useChangeGoal();
+  const { data: social, nudge } = useDevotionalDay();
   if (!summary) return null;
 
   const today = getToday();
@@ -41,6 +44,7 @@ export const ReadingToday = () => {
           ))}
         </select>
       </div>
+      {social && minutes === 0 && <NudgedBy names={social.read_nudged_by} what="leer hoy" />}
       <p className="flex items-baseline gap-2">
         <span className="font-dots text-6xl leading-none">{minutes}</span>
         <span className="text-muted-foreground">de {goal} minutos</span>
@@ -84,6 +88,15 @@ export const ReadingToday = () => {
           Tu lectura<ArrowRight aria-hidden className="h-4 w-4" />
         </span>
       </Link>
+      {social && social.people.length > 0 && (
+        <PeopleToday
+          label="La lectura de tu gente hoy"
+          doneText="Ya leyó"
+          people={social.people.map(({ user, read, read_nudged }) => ({ user, done: read, nudged: read_nudged }))}
+          isPending={nudge.isPending}
+          onNudge={user => nudge.mutate({ user, kind: 'reading' })}
+        />
+      )}
     </section>
   );
 };

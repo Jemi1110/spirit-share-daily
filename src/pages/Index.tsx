@@ -16,7 +16,7 @@ const TOP_LINKS = [
   { label: "La Biblia", to: "/bible/read" },
   { label: "Comunidad", to: "/community" },
 ];
-const FOOTER_LINKS = [...TOP_LINKS, { label: "Iniciar sesión", to: "/auth" }];
+const FOOTER_LINKS = [...TOP_LINKS, { label: "Iniciar sesión", to: "/auth" }, { label: "Créditos y derechos", to: "/credits" }];
 
 const Index = () => {
   if (getToken()) return <Navigate to="/feed" replace />;

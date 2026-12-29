@@ -656,14 +656,19 @@ class DevotionalDay(models.Model):
         ordering = ['-date']
 
 class Nudge(models.Model):
-    """A reminder to do the devotional, from a friend or someone of the group"""
+    """A reminder to do the devotional or to read, from a friend or someone of the group"""
+    class Kind(models.TextChoices):
+        DEVOTIONAL = 'devotional'
+        READING = 'reading'
+
     from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='nudges_sent')
     to_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='nudges_received')
+    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.DEVOTIONAL)
     date = models.DateField()
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['from_user', 'to_user', 'date'], name='one_nudge_per_day')]
+        constraints = [models.UniqueConstraint(fields=['from_user', 'to_user', 'kind', 'date'], name='one_nudge_of_each_kind_per_day')]
 
 class BookHighlightComment(models.Model):
     """Comments on book highlights"""

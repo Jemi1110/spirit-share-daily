@@ -12,7 +12,8 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
-from django.core.cache import cache
+from django.conf import settings
+from django.core.cache import cache, caches
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
@@ -230,7 +231,26 @@ class BibleSharingTests(PermissionsTestCase):
 
 
 class BibleApiProxyTests(PermissionsTestCase):
-    @override_settings(BIBLE_API_KEY='clave')
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        bible = {**settings.CACHES['bible'], 'LOCATION': folder.name}
+        with_folder = override_settings(CACHES={**settings.CACHES, 'bible': bible}, BIBLE_API_KEY='clave')
+        with_folder.enable()
+        self.addCleanup(with_folder.disable)
+
+    def test_how_long_answers_are_kept(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b'{"data": []}'
+        with mock.patch('api.bible_proxy.urllib.request.urlopen', return_value=answer):
+            with mock.patch.object(caches['bible'], 'set') as keep:
+                for path in ('bibles', 'bibles/abc-01/search', 'bibles/abc-01/chapters/JHN.3'):
+                    self.assertEqual(self.as_anonymous.get(f'/api/bible-api/{path}').status_code, 200)
+                self.assertEqual([call.args[2] / 3600 for call in keep.call_args_list], [6, 24, 28 * 24])
+                keep.side_effect = OSError
+                self.assertEqual(self.as_anonymous.get('/api/bible-api/bibles').status_code, 200)
+
     def test_only_the_reads_the_app_needs(self):
         answer = mock.MagicMock()
         answer.__enter__.return_value.read.return_value = b'{"data": []}'
@@ -300,6 +320,27 @@ class SocialTests(PermissionsTestCase):
         activity = self.as_ana.get('/api/activity/').data
         self.assertEqual([event['type'] for event in activity], ['devotional_day'])
         self.assertEqual(self.as_caro.get('/api/activity/').data, [])
+
+    def test_reading_nudges(self):
+        url = '/api/devotional-day/'
+        nudge = {'today': self.today, 'user': self.beto.id, 'kind': 'reading'}
+        self.assertEqual(self.as_ana.post(f'{url}nudge/', nudge).status_code, 404)
+        Friendship.objects.create(from_user=self.ana, to_user=self.beto, accepted=True)
+        self.assertEqual(self.as_ana.post(f'{url}nudge/', {**nudge, 'kind': 'otro'}).status_code, 400)
+        # One of each kind a day, apart from each other
+        for _ in range(2):
+            self.assertEqual(self.as_ana.post(f'{url}nudge/', nudge).status_code, 200)
+        summary = self.as_beto.get(url, {'today': self.today}).data
+        self.assertEqual((summary['nudged_by'], summary['read_nudged_by']), ([], ['ana']))
+        self.as_ana.post(f'{url}nudge/', {'today': self.today, 'user': self.beto.id})
+        notices = self.as_beto.get('/api/notifications/').data
+        self.assertCountEqual([item['kind'] for item in notices if item['type'] == 'nudge'], ['reading', 'devotional'])
+
+        beto = lambda: self.as_ana.get(url, {'today': self.today}).data['people'][0]
+        self.as_beto.post('/api/reading-time/', {'today': self.today, 'seconds': 30}, format='json')
+        self.assertEqual((beto()['read'], beto()['read_nudged']), (False, True))
+        self.as_beto.post('/api/reading-time/', {'today': self.today, 'seconds': 30}, format='json')
+        self.assertEqual((beto()['read'], beto()['done']), (True, False))
 
     def test_voice_notes(self):
         document = self.create_document()

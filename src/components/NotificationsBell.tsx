@@ -28,8 +28,9 @@ interface Notification {
   reference?: string;
   text?: string;
   has_audio?: boolean;
-  /** Of a comment: where it is, and whether the text is the user's */
-  kind?: 'devotionals' | 'blog';
+  /** Of a comment: where it is. Of a reminder: what for */
+  kind?: 'devotionals' | 'blog' | 'devotional' | 'reading';
+  /** Of a comment: whether the text is the user's */
   is_author?: boolean;
 }
 
@@ -42,7 +43,7 @@ const describe = (item: Notification): { text: string; to: string } => {
     case 'friend_request':
       return { text: 'quiere ser tu amigo', to: '/friends' };
     case 'nudge':
-      return { text: 'te recuerda hacer tu devocional', to: '/feed' };
+      return { text: item.kind === 'reading' ? 'te recuerda leer hoy' : 'te recuerda hacer tu devocional', to: '/feed' };
     case 'note':
       return {
         text: `comentó tu subrayado en ${item.document_title}${note}`,
@@ -132,7 +133,7 @@ export const NotificationsBell = () => {
         <p className="px-3 pb-2 pt-1 font-medium">Avisos</p>
         {items.length === 0 ? (
           <p className="px-3 pb-3 text-sm text-muted-foreground">
-            Aquí verás cuando alguien te pida ser tu amigo, te recuerde tu devocional, comente lo que escribes y subrayas, convoque una reunión de tu grupo o reciba respuesta a algo por lo que oraste.
+            Aquí verás cuando alguien te pida ser tu amigo, te recuerde leer o hacer tu devocional, comente lo que escribes y subrayas, convoque una reunión de tu grupo o reciba respuesta a algo por lo que oraste.
           </p>
         ) : (
           <ul className="max-h-96 overflow-y-auto">

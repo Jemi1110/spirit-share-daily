@@ -56,14 +56,15 @@ export const useFriendActions = () => {
 export interface DevotionalDay {
   done: boolean;
   /** Friends and people of the user's groups */
-  people: { user: Person; done: boolean; nudged: boolean }[];
-  /** Who reminded the user today */
+  people: { user: Person; done: boolean; nudged: boolean; read: boolean; read_nudged: boolean }[];
+  /** Who reminded the user today to do the devotional, and to read */
   nudged_by: string[];
+  read_nudged_by: string[];
 }
 
 const REFRESH_INTERVAL_MS = 60_000;
 
-/** Whether the user and their people did their devotional today */
+/** Whether the user did their devotional today, and whether their people did it and read */
 export const useDevotionalDay = () => {
   const today = getToday();
   const queryClient = useQueryClient();
@@ -86,10 +87,11 @@ export const useDevotionalDay = () => {
     onError,
   });
   const nudge = useMutation({
-    mutationFn: (user: Person) => devotionalDayAPI.nudge(today, user.id) as Promise<DevotionalDay>,
-    onSuccess: (summary, user) => {
+    mutationFn: ({ user, kind }: { user: Person; kind: 'devotional' | 'reading' }) =>
+      devotionalDayAPI.nudge(today, user.id, kind) as Promise<DevotionalDay>,
+    onSuccess: (summary, { user, kind }) => {
       update(summary);
-      toast.success(`Le recordaste a ${user.username} su devocional`);
+      toast.success(`Le recordaste a ${user.username} ${kind === 'reading' ? 'leer hoy' : 'su devocional'}`);
     },
     onError,
   });

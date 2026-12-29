@@ -120,8 +120,10 @@ Todo lo importante está en el volumen `strahan-data`. Esto guarda una copia con
 ```bash
 mkdir -p ~/backups
 docker run --rm -v strahan_strahan-data:/data -v ~/backups:/backup alpine \
-  tar czf /backup/strahan-$(date +%F).tar.gz -C /data .
+  tar czf /backup/strahan-$(date +%F).tar.gz --exclude=./bible-cache -C /data .
 ```
+
+La carpeta `bible-cache` queda fuera a propósito: son textos de API.Bible que se vuelven a pedir solos, y sus licencias no dejan guardarlos más de 30 días.
 
 Para hacerlo cada noche, agrégalo con `crontab -e`. Y de vez en cuando baja una copia a tu PC: si el servidor se pierde, la copia de adentro también.
 

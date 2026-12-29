@@ -246,8 +246,8 @@ export const devotionalDayAPI = {
   get: (today: string) => apiCall(`/devotional-day/?today=${today}`, { method: 'GET' }),
   set: (today: string, done: boolean) =>
     apiCall('/devotional-day/', { method: 'POST', body: JSON.stringify({ today, done }) }),
-  nudge: (today: string, user: number) =>
-    apiCall('/devotional-day/nudge/', { method: 'POST', body: JSON.stringify({ today, user }) }),
+  nudge: (today: string, user: number, kind: 'devotional' | 'reading') =>
+    apiCall('/devotional-day/nudge/', { method: 'POST', body: JSON.stringify({ today, user, kind }) }),
 };
 
 // What others did for the user: friend requests, reminders, notes on their highlights

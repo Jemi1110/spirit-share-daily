@@ -1,6 +1,7 @@
 # Never part of the image: accounts and uploaded books
 *.sqlite3
 bibly_backend/media
+bibly_backend/bible-cache
 .env
 venv
 .venv

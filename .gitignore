@@ -34,6 +34,7 @@ venv/
 *.egg
 .python-version
 backend/bibly_backend/media/
+backend/bibly_backend/bible-cache/
 
 # Environment files
 .env

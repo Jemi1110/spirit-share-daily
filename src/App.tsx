@@ -27,6 +27,7 @@ import Groups from "./pages/Groups";
 import GroupDetail from "./pages/GroupDetail";
 import GroupInvite from "./pages/GroupInvite";
 import { RequireLogin } from "./components/RequireLogin";
+import Credits from "./pages/Credits";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -101,6 +102,7 @@ const App = () => (
             <Route path="/groups" element={<RequireLogin><Groups /></RequireLogin>} />
             <Route path="/groups/invite/:code" element={<RequireLogin><GroupInvite /></RequireLogin>} />
             <Route path="/groups/:groupId" element={<RequireLogin><GroupDetail /></RequireLogin>} />
+            <Route path="/credits" element={<Credits />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </BrowserRouter>
